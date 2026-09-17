@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ConfiguracoesRouteImport } from './routes/configuracoes'
 import { Route as ConsultaRouteImport } from './routes/consulta'
+import { Route as EventosRouteImport } from './routes/eventos'
 import { Route as HospedesRouteImport } from './routes/hospedes'
 import { Route as ImportarRouteImport } from './routes/importar'
 import { Route as MapaRouteImport } from './routes/mapa'
@@ -33,6 +34,11 @@ const ConfiguracoesRoute = ConfiguracoesRouteImport.update({
 const ConsultaRoute = ConsultaRouteImport.update({
   id: '/consulta',
   path: '/consulta',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EventosRoute = EventosRouteImport.update({
+  id: '/eventos',
+  path: '/eventos',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HospedesRoute = HospedesRouteImport.update({
@@ -75,6 +81,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
+  '/eventos': typeof EventosRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
@@ -87,6 +94,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
+  '/eventos': typeof EventosRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
@@ -100,6 +108,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
+  '/eventos': typeof EventosRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
@@ -114,6 +123,7 @@ export interface FileRouteTypes {
     | '/'
     | '/configuracoes'
     | '/consulta'
+    | '/eventos'
     | '/hospedes'
     | '/importar'
     | '/mapa'
@@ -126,6 +136,7 @@ export interface FileRouteTypes {
     | '/'
     | '/configuracoes'
     | '/consulta'
+    | '/eventos'
     | '/hospedes'
     | '/importar'
     | '/mapa'
@@ -138,6 +149,7 @@ export interface FileRouteTypes {
     | '/'
     | '/configuracoes'
     | '/consulta'
+    | '/eventos'
     | '/hospedes'
     | '/importar'
     | '/mapa'
@@ -151,6 +163,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ConfiguracoesRoute: typeof ConfiguracoesRoute
   ConsultaRoute: typeof ConsultaRoute
+  EventosRoute: typeof EventosRoute
   HospedesRoute: typeof HospedesRoute
   ImportarRoute: typeof ImportarRoute
   MapaRoute: typeof MapaRoute
@@ -181,6 +194,13 @@ declare module '@tanstack/react-router' {
       path: '/consulta'
       fullPath: '/consulta'
       preLoaderRoute: typeof ConsultaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/eventos': {
+      id: '/eventos'
+      path: '/eventos'
+      fullPath: '/eventos'
+      preLoaderRoute: typeof EventosRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/hospedes': {
@@ -239,6 +259,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ConfiguracoesRoute: ConfiguracoesRoute,
   ConsultaRoute: ConsultaRoute,
+  EventosRoute: EventosRoute,
   HospedesRoute: HospedesRoute,
   ImportarRoute: ImportarRoute,
   MapaRoute: MapaRoute,

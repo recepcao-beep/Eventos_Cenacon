@@ -168,7 +168,7 @@ export function BarraNuvem() {
     <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-emerald-500/10 px-4 py-2 text-xs print:hidden">
       <div>
         <span className="font-semibold">
-          {nuvem.status === "salvando" ? "Salvando na nuvem…" : "Conectado ao Supabase"}
+          {nuvem.status === "salvando" ? "Salvando alterações no Supabase…" : "Sincronizado com o Supabase"}
         </span>{" "}
         · {nuvem.papel === "recepcao" ? "Recepção" : "Equipe · somente consulta"} · {nuvem.email}
         {nuvem.atualizado ? (

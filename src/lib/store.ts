@@ -288,6 +288,9 @@ export function criarEvento(input: {
 }
 
 export function selecionarEvento(eventoId: string) {
+  if (modoNuvem()) {
+    try { localStorage.setItem('cenacon:evento-ativo', eventoId); } catch { /* A seleção continua em memória. */ }
+  }
   definir((e) => ({ ...e, eventoAtivoId: eventoId }));
 }
 
@@ -833,8 +836,10 @@ export function statusMesa(d: DadosEvento, mesa: Mesa): "disponivel" | "reservad
 configurarNuvem({
   receber: (eventos) => {
     pilhas.clear();
+    let preferido = estado.eventoAtivoId;
+    if (!preferido) { try { preferido = localStorage.getItem('cenacon:evento-ativo'); } catch { /* Usa o primeiro evento disponível. */ } }
     estado = { hidratado: true, eventos,
-      eventoAtivoId: eventos.some(d=>d.evento.id === estado.eventoAtivoId) ? estado.eventoAtivoId : eventos[0]?.evento.id ?? null,
+      eventoAtivoId: eventos.some(d=>d.evento.id === preferido) ? preferido : eventos[0]?.evento.id ?? null,
       ultimoTicketId: null };
     notificar();
   },

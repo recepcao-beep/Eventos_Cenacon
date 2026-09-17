@@ -6,6 +6,7 @@ import { configSalao } from "@/lib/tipos";
 import { hidratar, indicadores, useEstado, useEventoAtivo } from "@/lib/store";
 
 export const Route = createFileRoute("/tv")({
+  validateSearch: (search: Record<string, unknown>): { evento?: string } => typeof search['evento'] === 'string' ? {evento: search['evento']} : {},
   head: () => ({
     meta: [
       { title: "Mapa das mesas — Ceia Village Inn" },
@@ -22,7 +23,9 @@ export const Route = createFileRoute("/tv")({
 
 function Tv() {
   const estado = useEstado();
-  const dados = useEventoAtivo();
+  const ativo = useEventoAtivo();
+  const { evento } = Route.useSearch();
+  const dados = evento ? estado.eventos.find(d=>d.evento.id===evento) ?? null : ativo;
   const emReserva = useMesasEmReserva(dados?.evento.id);
   const i = indicadores(dados);
   const cfg = configSalao(dados?.config);
@@ -36,7 +39,7 @@ function Tv() {
   if (!estado.hidratado || !dados) {
     return (
       <div className="flex h-screen items-center justify-center bg-black text-3xl text-white">
-        Aguardando o início do atendimento…
+        {estado.hidratado && evento ? 'Este evento não está disponível. Abra a TV novamente pelo mapa do salão.' : 'Aguardando o início do atendimento…'}
       </div>
     );
   }

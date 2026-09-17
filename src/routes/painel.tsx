@@ -64,9 +64,9 @@ function Painel() {
     <Layout>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">{dados.evento.nome}</h1>
+          <h1 className="text-2xl font-semibold">Dashboard</h1>
           <p className="text-sm text-muted-foreground">
-            {dados.evento.salao} · {dados.evento.data} às {dados.evento.hora}
+            {dados.evento.nome} · {dados.evento.salao} · {dados.evento.data} às {dados.evento.hora}
           </p>
         </div>
         <Legenda />
@@ -75,7 +75,7 @@ function Painel() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Indicador titulo="Apartamentos" valor={i.apartamentos} detalhe={`${i.hospedes} hóspedes na casa`} />
         <Indicador
-          titulo="Apartamentos alocados"
+          titulo="Apartamentos com reserva"
           valor={i.aptosAlocados}
           detalhe={`${i.hospedesAlocados} hóspedes com mesa`}
           cor="#2563eb"
@@ -88,7 +88,7 @@ function Painel() {
         />
         <Indicador titulo="Lugares não utilizados" valor={i.lugaresOciosos} detalhe="Cadeiras reservadas e vazias" />
         <Indicador titulo="Mesas disponíveis" valor={i.mesasDisponiveis} cor="#16a34a" />
-        <Indicador titulo="Mesas reservadas" valor={i.mesasReservadas} cor="#2563eb" />
+        <Indicador titulo="Mesas reservadas" valor={i.mesasReservadas} cor="#dc2626" />
         <Indicador titulo="Mesas indisponíveis" valor={i.mesasBloqueadas} cor="#6b7280" />
         <Indicador
           titulo="Capacidade do salão"
