@@ -11,6 +11,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
+import { AcessoNuvem } from "@/components/AcessoNuvem";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
@@ -78,6 +79,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "theme-color", content: "#0b1220" },
+      { name: "application-name", content: "Eventos Cenacon" },
+      { name: "apple-mobile-web-app-title", content: "Cenacon" },
       { title: "Reservas de Mesas — Ceia Village Inn" },
       {
         name: "description",
@@ -98,7 +102,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon.ico?v=cenacon-1", type: "image/x-icon" },
+      { rel: "icon", href: "/icons/icon-16.png", type: "image/png", sizes: "16x16" },
+      { rel: "icon", href: "/icons/icon-32.png", type: "image/png", sizes: "32x32" },
+      { rel: "apple-touch-icon", href: "/icons/icon-180.png", sizes: "180x180" },
+      { rel: "manifest", href: "/manifest.webmanifest" },
     ],
   }),
   shellComponent: RootShell,
@@ -127,7 +135,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <AcessoNuvem><Outlet /></AcessoNuvem>
       <Toaster richColors position="top-right" />
     </QueryClientProvider>
   );

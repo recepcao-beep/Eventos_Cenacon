@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { modoNuvem, obterImagemNuvem } from "./nuvem";
 
 /**
  * Banco local das imagens PNG enviadas para o mapa.
@@ -42,6 +43,8 @@ function transacao<T>(modo: IDBTransactionMode, fn: (loja: IDBObjectStore) => ID
 const cache = new Map<string, string>();
 const ouvintes = new Set<() => void>();
 const carregando = new Set<string>();
+let geracao = 0;
+export function limparCacheImagens() { geracao++; cache.clear(); carregando.clear(); avisar(); }
 
 function avisar() {
   for (const l of ouvintes) l();
@@ -52,11 +55,14 @@ export function obterEmCache(id: string): string | null {
 }
 
 export async function obterImagem(id: string): Promise<string | null> {
+  const inicio = geracao;
   const guardada = cache.get(id);
   if (guardada) return guardada;
   try {
-    const valor = await transacao<string | undefined>("readonly", (l) => l.get(id));
+    const remoto = modoNuvem() ? await obterImagemNuvem(id) : null;
+    const valor = remoto ?? await transacao<string | undefined>("readonly", (l) => l.get(id));
     if (typeof valor === "string") {
+      if (inicio !== geracao) return null;
       cache.set(id, valor);
       avisar();
       return valor;
@@ -142,6 +148,7 @@ export async function enviarImagem(
 /** Fonte da imagem para uso no mapa; carrega do banco na primeira vez. */
 export function useImagem(id: string | null | undefined): string | null {
   const [, forcar] = useState(0);
+  const versaoCache = geracao;
 
   useEffect(() => {
     const cb = () => forcar((n) => n + 1);
@@ -155,7 +162,7 @@ export function useImagem(id: string | null | undefined): string | null {
     if (!id || cache.has(id) || carregando.has(id)) return;
     carregando.add(id);
     void obterImagem(id).finally(() => carregando.delete(id));
-  }, [id]);
+  }, [id, versaoCache]);
 
   return id ? (cache.get(id) ?? null) : null;
 }

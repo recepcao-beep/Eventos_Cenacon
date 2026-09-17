@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 import { hidratar, useEstado, useEventoAtivo } from "@/lib/store";
 import { Badge } from "@/components/ui/badge";
+import { BarraNuvem } from './AcessoNuvem';
+import { useNuvem } from '@/lib/nuvem';
 import {
   CalendarDays,
   LayoutDashboard,
@@ -18,10 +20,14 @@ const NAV = [
   { to: "/importar", label: "Importação", icon: Upload },
   { to: "/hospedes", label: "Hóspedes", icon: Users },
   { to: "/mapa", label: "Mapa do salão", icon: Map },
+  { to: "/relatorio", label: "Relação da equipe", icon: Users },
+  { to: "/rotas", label: "Rotas das mesas", icon: Map },
+  { to: "/consulta", label: "Consultar reserva", icon: Users },
   { to: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
 
 export function Layout({ children }: { children: ReactNode }) {
+  const nuvem = useNuvem();
   const estado = useEstado();
   const dados = useEventoAtivo();
 
@@ -31,14 +37,18 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background">
+      <BarraNuvem />
       <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-4 px-4 py-3">
-          <div className="mr-4">
+          <div className="mr-4 flex items-center gap-3">
+            <img src="/icons/icon-192.png" alt="Eventos Cenacon" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl" />
+            <div>
             <p className="text-sm font-semibold tracking-wide text-foreground">HOTEL VILLAGE INN</p>
             <p className="text-xs text-muted-foreground">Reservas de mesas da Ceia</p>
+            </div>
           </div>
           <nav className="flex flex-wrap gap-1">
-            {NAV.map((item) => (
+            {NAV.filter(item=>nuvem.papel !== 'equipe' || ['/consulta','/rotas'].includes(item.to)).map((item) => (
               <Link
                 key={item.to}
                 to={item.to}

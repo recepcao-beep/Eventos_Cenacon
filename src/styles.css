@@ -162,6 +162,25 @@
 }
 
 @media print {
+  html, body { background: #fff !important; }
+  .relatorio-impressao, .relatorio-impressao * {
+    visibility: visible;
+    color: #000 !important;
+    background: #fff !important;
+  }
+
+  .relatorio-impressao {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 12mm;
+  }
+
+  .relatorio-impressao .overflow-x-auto { overflow: visible; }
+  .relatorio-impressao table { table-layout: fixed; }
+  .relatorio-impressao th, .relatorio-impressao td { overflow-wrap: anywhere; padding: 2mm; border-color: #aaa; }
+  .relatorio-impressao tr { break-inside: avoid; }
+  .relatorio-impressao thead { display: table-header-group; }
   @page {
     size: auto;
     margin: 0;
@@ -185,4 +204,3 @@
     top: 0;
   }
 }
-

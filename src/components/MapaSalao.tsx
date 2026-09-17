@@ -6,12 +6,14 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useId,
   useState,
 } from "react";
 import type { CoresMesa, DadosEvento, Elemento, Mesa, PaletaTema } from "@/lib/tipos";
 import { CORES_STATUS, TEMAS, configSalao } from "@/lib/tipos";
 import { salvarAgora, statusMesa } from "@/lib/store";
 import { useImagem } from "@/lib/imagens";
+import { COR_EM_RESERVA } from "@/lib/emReserva";
 import { cn } from "@/lib/utils";
 
 const PaletaCtx = createContext<PaletaTema>(TEMAS.escuro);
@@ -26,19 +28,23 @@ export const ALTURA = 2600;
 export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 2.5;
 
+type ItemArrasto = {tipo: "mesa" | "elemento"; id: string; x: number; y: number};
+
 interface Props {
+  sobreposicao?: React.ReactNode;
+  onMarcarPonto?: ((p: {x:number;y:number}) => void) | undefined;
   dados: DadosEvento;
   modo: "operacao" | "editor" | "tv";
   selecionadas?: string[];
   destacadas?: string[];
-  elementoSelecionadoId?: string | null;
+  elementosSelecionados?: string[];
+  ferramenta?: "selecionar" | "mover";
+  onSelecaoEditor?: (mesas: string[], elementos: string[]) => void;
+  onMoverGrupo?: (itens: ItemArrasto[], primeira: boolean) => void;
   grade?: number;
   snap?: boolean;
   gradeVisivel?: boolean;
   onClickMesa?: (mesa: Mesa) => void;
-  onClickElemento?: (el: Elemento) => void;
-  onMoverMesa?: (id: string, x: number, y: number) => void;
-  onMoverElemento?: (id: string, x: number, y: number) => void;
   className?: string;
 }
 
@@ -69,18 +75,20 @@ export function dimensoesMesa(mesa: Mesa) {
 
 
 export function MapaSalao({
+  sobreposicao,
+  onMarcarPonto,
   dados,
   modo,
   selecionadas = [],
   destacadas = [],
-  elementoSelecionadoId,
+  elementosSelecionados = [],
+  ferramenta = "selecionar",
+  onSelecaoEditor,
+  onMoverGrupo,
   grade = PASSO / 2,
   snap = true,
   gradeVisivel = true,
   onClickMesa,
-  onClickElemento,
-  onMoverMesa,
-  onMoverElemento,
   className,
 }: Props) {
   const cfg = configSalao(dados.config);
@@ -103,9 +111,11 @@ export function MapaSalao({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const arrasto = useRef<
     | { tipo: "panorama"; x: number; y: number; ox: number; oy: number }
-    | { tipo: "mesa" | "elemento"; id: string; dx: number; dy: number }
+    | { tipo: "grupo"; itens: ItemArrasto[]; x: number; y: number; clientX: number; clientY: number; ax: number; ay: number; mudou: boolean }
+    | { tipo: "selecao"; x: number; y: number; mesas: string[]; elementos: string[] }
     | null
   >(null);
+  const [caixa, setCaixa] = useState<{x:number;y:number;w:number;h:number} | null>(null);
   const estadoRef = useRef({ zoom, offset });
   estadoRef.current = { zoom, offset };
   const quadro = useRef<number | null>(null);
@@ -180,57 +190,108 @@ export function MapaSalao({
 
   const encaixar = (v: number) => encaixarNaGrade(v, grade, snap, cfg.snapModo);
 
-  function onPointerDownFundo(e: React.PointerEvent) {
-    if (modo === "tv") return;
-    const alvo = e.target as HTMLElement;
-    if (!alvo?.dataset || alvo.dataset["fundo"] !== "1") return;
-    arrasto.current = {
-      tipo: "panorama",
-      x: e.clientX,
-      y: e.clientY,
-      ox: offset.x,
-      oy: offset.y,
-    };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  function iniciarItem(e: React.PointerEvent<SVGGElement>, item: Mesa | Elemento, tipo: "mesa" | "elemento") {
+    e.stopPropagation();
+    if (modo !== "editor" || e.button !== 0) return;
+    e.preventDefault();
+    containerRef.current?.focus({preventScroll:true});
+    const aditivo = e.shiftKey || e.ctrlKey || e.metaKey;
+    const lista = tipo === "mesa" ? selecionadas : elementosSelecionados;
+    const escolhido = lista.includes(item.id);
+    let mesas = selecionadas;
+    let elementos = elementosSelecionados;
+    if (aditivo) {
+      const nova = escolhido ? lista.filter((id) => id !== item.id) : [...lista, item.id];
+      if (tipo === "mesa") mesas = nova; else elementos = nova;
+    } else if (!escolhido) {
+      mesas = tipo === "mesa" ? [item.id] : [];
+      elementos = tipo === "elemento" ? [item.id] : [];
+    }
+    onSelecaoEditor?.(mesas, elementos);
+    if (aditivo || (tipo === "elemento" && (item as Elemento).travado)) return;
+    const itens: ItemArrasto[] = [
+      ...dados.mesas.filter((m) => mesas.includes(m.id)).map((m) => ({tipo:"mesa" as const,id:m.id,x:m.x,y:m.y})),
+      ...dados.elementos.filter((el) => elementos.includes(el.id) && !el.travado).map((el) => ({tipo:"elemento" as const,id:el.id,x:el.x,y:el.y})),
+    ];
+    if (!itens.length) return;
+    const p = paraMapa(e.clientX, e.clientY);
+    arrasto.current = {tipo:"grupo", itens, x:p.x, y:p.y, clientX:e.clientX, clientY:e.clientY, ax:item.x, ay:item.y, mudou:false};
+    containerRef.current?.setPointerCapture(e.pointerId);
   }
 
-  // Um único processamento por quadro (60 FPS) durante pan e arrasto.
+  function onPointerDownFundo(e: React.PointerEvent) {
+    if (modo === "tv" || (e.button !== 0 && e.button !== 1)) return;
+    const alvo = e.target as HTMLElement;
+    if (!alvo?.dataset || alvo.dataset["fundo"] !== "1") return;
+    if (onMarcarPonto) { onMarcarPonto(paraMapa(e.clientX,e.clientY)); return; }
+    e.preventDefault();
+    containerRef.current?.focus({preventScroll:true});
+    if (modo === "editor" && ferramenta === "selecionar" && !e.altKey && e.button !== 1) {
+      const p = paraMapa(e.clientX, e.clientY);
+      const aditivo = e.shiftKey || e.ctrlKey || e.metaKey;
+      const mesas = aditivo ? selecionadas : [];
+      const elementos = aditivo ? elementosSelecionados : [];
+      arrasto.current = {tipo:"selecao", x:p.x, y:p.y, mesas, elementos};
+      onSelecaoEditor?.(mesas, elementos);
+      setCaixa({x:p.x,y:p.y,w:0,h:0});
+    } else {
+      arrasto.current = {tipo:"panorama", x:e.clientX, y:e.clientY, ox:offset.x, oy:offset.y};
+    }
+    containerRef.current?.setPointerCapture(e.pointerId);
+  }
+
+  function processarPonteiro(clientX: number, clientY: number) {
+    const a = arrasto.current;
+    if (!a) return;
+    if (a.tipo === "panorama") {
+      setOffset({x:a.ox + clientX-a.x, y:a.oy + clientY-a.y});
+      return;
+    }
+    const p = paraMapa(clientX, clientY);
+    if (a.tipo === "selecao") {
+      const c = {x:Math.min(a.x,p.x),y:Math.min(a.y,p.y),w:Math.abs(p.x-a.x),h:Math.abs(p.y-a.y)};
+      setCaixa(c);
+      if (c.w * zoom < 3 && c.h * zoom < 3) return;
+      const dentro = (i: {x:number;y:number}) => i.x>=c.x && i.x<=c.x+c.w && i.y>=c.y && i.y<=c.y+c.h;
+      onSelecaoEditor?.([...new Set([...a.mesas,...dados.mesas.filter(dentro).map((m) => m.id)])],
+        [...new Set([...a.elementos,...dados.elementos.filter(dentro).map((el) => el.id)])]);
+      return;
+    }
+    if (!a.mudou && Math.hypot(clientX-a.clientX,clientY-a.clientY)<3) return;
+    // Um deslocamento comum preserva os espaçamentos, inclusive junto às bordas.
+    const dx = Math.min(largura-20-Math.max(...a.itens.map((i) => i.x)),
+      Math.max(20-Math.min(...a.itens.map((i) => i.x)), encaixar(a.ax+p.x-a.x)-a.ax));
+    const dy = Math.min(altura-20-Math.max(...a.itens.map((i) => i.y)),
+      Math.max(20-Math.min(...a.itens.map((i) => i.y)), encaixar(a.ay+p.y-a.y)-a.ay));
+    if (dx === ultimaPos.current.x && dy === ultimaPos.current.y) return;
+    if (!a.mudou && dx === 0 && dy === 0) return;
+    ultimaPos.current = {x:dx,y:dy};
+    onMoverGrupo?.(a.itens.map((i) => ({...i,x:i.x+dx,y:i.y+dy})), !a.mudou);
+    a.mudou = true;
+  }
+
   function onPointerMove(e: React.PointerEvent) {
     if (!arrasto.current) return;
-    ponteiro.current = { x: e.clientX, y: e.clientY };
+    ponteiro.current = {x:e.clientX,y:e.clientY};
     if (quadro.current !== null) return;
     quadro.current = requestAnimationFrame(() => {
       quadro.current = null;
-      const a = arrasto.current;
-      const pt = ponteiro.current;
-      if (!a || !pt) return;
-      if (a.tipo === "panorama") {
-        setOffset({ x: a.ox + (pt.x - a.x), y: a.oy + (pt.y - a.y) });
-        return;
-      }
-      const p = paraMapa(pt.x, pt.y);
-      const x = Math.min(largura - 20, Math.max(20, encaixar(p.x - a.dx)));
-      const y = Math.min(altura - 20, Math.max(20, encaixar(p.y - a.dy)));
-      if (x === ultimaPos.current.x && y === ultimaPos.current.y) return;
-      ultimaPos.current = { x, y };
-      if (a.tipo === "mesa") onMoverMesa?.(a.id, x, y);
-      else onMoverElemento?.(a.id, x, y);
+      if (ponteiro.current) processarPonteiro(ponteiro.current.x, ponteiro.current.y);
     });
   }
 
   function onPointerUp(e: React.PointerEvent) {
-    arrasto.current = null;
     if (quadro.current !== null) {
       cancelAnimationFrame(quadro.current);
       quadro.current = null;
     }
-    ultimaPos.current = { x: NaN, y: NaN };
+    if (e.type !== "pointercancel") processarPonteiro(e.clientX,e.clientY);
+    arrasto.current = null;
+    ponteiro.current = null;
+    setCaixa(null);
+    ultimaPos.current = {x:NaN,y:NaN};
     salvarAgora();
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* ignora */
-    }
+    if (containerRef.current?.hasPointerCapture(e.pointerId)) containerRef.current.releasePointerCapture(e.pointerId);
   }
 
   const podeArrastar = modo === "editor";
@@ -240,6 +301,8 @@ export function MapaSalao({
     <PaletaCtx.Provider value={pal}>
     <div
       ref={containerRef}
+      tabIndex={modo === "editor" ? 0 : undefined}
+      aria-label="Mapa do salão"
       className={cn("relative w-full overflow-hidden rounded-xl border select-none", className)}
       style={{ touchAction: "none", backgroundColor: classico ? "#fbf7ec" : cfg.corFundo }}
       onPointerDown={onPointerDownFundo}
@@ -272,7 +335,7 @@ export function MapaSalao({
               height={grade}
               patternUnits="userSpaceOnUse"
             >
-              <rect width={grade} height={grade} fill={cfg.corFundo} />
+
               <path
                 d={`M ${grade} 0 H 0 V ${grade}`}
                 fill="none"
@@ -310,8 +373,12 @@ export function MapaSalao({
             data-fundo="1"
             width={largura}
             height={altura}
-            fill={mostrarGrade ? `url(#grade-forte-${grade})` : cfg.corFundo}
+            fill={cfg.corFundo}
           />
+          {cfg.opacidadePlanta > 0 ? <svg data-planta="1" x={0} y={0} width={largura} height={altura} viewBox="31 166 1385 708" preserveAspectRatio="none" opacity={cfg.opacidadePlanta} pointerEvents="none">
+            <image href="/planta-salao.png" x={0} y={0} width={1448} height={1086} />
+          </svg> : null}
+          {mostrarGrade ? <rect width={largura} height={altura} fill={`url(#grade-forte-${grade})`} pointerEvents="none" /> : null}
           <rect
             data-fundo="1"
             x={2}
@@ -337,35 +404,26 @@ export function MapaSalao({
             <g
               key={el.id}
               transform={`translate(${el.x} ${el.y}) rotate(${el.rot})`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (!podeArrastar || el.travado) return;
-                const p = paraMapa(e.clientX, e.clientY);
-                arrasto.current = { tipo: "elemento", id: el.id, dx: p.x - el.x, dy: p.y - el.y };
-                (e.currentTarget.ownerSVGElement?.parentElement
-                  ?.parentElement as HTMLElement)?.setPointerCapture?.(e.pointerId);
-                onClickElemento?.(el);
-              }}
-              onClick={() => onClickElemento?.(el)}
+              data-elemento-id={el.id}
+              onPointerDown={(e) => iniciarItem(e, el, "elemento")}
               style={{ cursor: podeArrastar && !el.travado ? "move" : "default" }}
             >
-              <GraficoElemento el={el} selecionado={elementoSelecionadoId === el.id} />
+              <GraficoElemento el={el} selecionado={elementosSelecionados.includes(el.id)} />
             </g>
           ))}
 
           {dados.mesas.map((mesa) => {
-            const cor = cfg.cores[statusMesa(dados, mesa)];
+            const extras = modo === "editor" ? 0 : dados.reservas.reduce((s, r) =>
+              s + (r.cadeirasExtras ?? []).filter((e) => e.mesaId === mesa.id).reduce((n, e) => n + e.quantidade, 0), 0);
+            const status = statusMesa(dados, mesa);
+            const cor = modo !== "editor" && selecionadas.includes(mesa.id) && status === "disponivel"
+              ? COR_EM_RESERVA : cfg.cores[status];
             return (
               <g
                 key={mesa.id}
                 transform={`translate(${mesa.x} ${mesa.y}) rotate(${mesa.rot})`}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  if (!podeArrastar) return;
-                  const p = paraMapa(e.clientX, e.clientY);
-                  arrasto.current = { tipo: "mesa", id: mesa.id, dx: p.x - mesa.x, dy: p.y - mesa.y };
-                  onClickMesa?.(mesa);
-                }}
+                data-mesa-id={mesa.id}
+                onPointerDown={(e) => iniciarItem(e, mesa, "mesa")}
                 onClick={(e) => {
                   if (modo === "tv") return;
                   e.stopPropagation();
@@ -373,8 +431,9 @@ export function MapaSalao({
                 }}
                 style={{ cursor: modo === "tv" ? "default" : "pointer" }}
               >
+                <title>Mesa {mesa.numero} · {mesa.cadeiras + extras} cadeiras{extras ? ` (${extras} extras)` : ""}</title>
                 <NoMesa
-                  mesa={mesa}
+                  mesa={extras ? {...mesa, w: dimensoesMesa(mesa).w, cadeiras: mesa.cadeiras + extras} : mesa}
                   cor={cor}
                   selecionada={selecionadas.includes(mesa.id)}
                   destacada={destacadas.includes(mesa.id)}
@@ -383,6 +442,8 @@ export function MapaSalao({
               </g>
             );
           })}
+          {caixa ? <rect x={caixa.x} y={caixa.y} width={caixa.w} height={caixa.h} fill="#facc1533" stroke="#facc15" strokeWidth={2 / zoom} pointerEvents="none" /> : null}
+          {sobreposicao}
         </svg>
       </div>
 
@@ -637,49 +698,29 @@ function minXCanto(mg: { s: number }) {
 
 
 
-/** Cadeiras distribuídas ao redor de uma mesa redonda. */
-function CadeirasRedondas({ raio, cadeiras, cor }: { raio: number; cadeiras: number; cor: string }) {
-  const n = Math.max(0, Math.round(cadeiras));
-  const dist = raio * 1.36;
-  const rc = Math.max(6, raio * 0.3);
-  return (
-    <g fill={cor} opacity={0.9}>
-      {Array.from({ length: n }).map((_, i) => {
-        const ang = (i / n) * Math.PI * 2 - Math.PI / 2;
-        return (
-          <circle key={i} cx={Math.cos(ang) * dist} cy={Math.sin(ang) * dist} r={rc} />
-        );
-      })}
-    </g>
-  );
+/** Assento e encosto em vista superior, um desenho por cadeira real. */
+function Cadeira({tamanho, cor}: {tamanho:number;cor:string}) {
+  return <g data-cadeira="1">
+    <rect x={-tamanho/2} y={-tamanho/2+2} width={tamanho} height={tamanho} rx={tamanho*0.22} fill="#000" opacity={0.3} />
+    <rect x={-tamanho/2} y={-tamanho/2} width={tamanho} height={tamanho} rx={tamanho*0.22} fill={cor} stroke="#ffffff" strokeOpacity={0.5} strokeWidth={1.3} />
+    <path d={`M ${-tamanho*.43} ${tamanho*.25} Q 0 ${tamanho*.57} ${tamanho*.43} ${tamanho*.25}`} stroke="#111827" strokeOpacity={0.65} strokeWidth={tamanho*.18} fill="none" strokeLinecap="round" />
+    <path d={`M ${-tamanho*.25} ${-tamanho*.3} H ${tamanho*.25}`} stroke="white" strokeOpacity={0.4} strokeWidth={1.2} />
+  </g>;
 }
 
-/** Cadeiras distribuídas nos lados maiores de uma mesa retangular. */
-function CadeirasRetangulares({
-  w,
-  h,
-  cadeiras,
-  cor,
-}: {
-  w: number;
-  h: number;
-  cadeiras: number;
-  cor: string;
-}) {
-  const n = Math.max(0, Math.round(cadeiras));
-  const cima = Math.ceil(n / 2);
-  const baixo = n - cima;
-  const rc = Math.max(6, Math.min(w, h) * 0.2);
-  const linha = (qtd: number, y: number) =>
-    Array.from({ length: qtd }).map((_, i) => (
-      <circle key={`${y}-${i}`} cx={-w / 2 + (w / (qtd + 1)) * (i + 1)} cy={y} r={rc} />
-    ));
-  return (
-    <g fill={cor} opacity={0.9}>
-      {linha(cima, -h / 2 - rc * 1.15)}
-      {linha(baixo, h / 2 + rc * 1.15)}
-    </g>
-  );
+function CadeirasRedondas({raio,cadeiras,cor}: {raio:number;cadeiras:number;cor:string}) {
+  const n=Math.max(0,Math.round(cadeiras));
+  const dist=raio*1.4;
+  const tamanho=Math.max(4,Math.min(raio*.48,Math.PI*2*dist/Math.max(1,n)*.76));
+  return <g>{Array.from({length:n},(_,i) => <g key={i} transform={`rotate(${i*360/n}) translate(0 ${-dist}) rotate(180)`}><Cadeira tamanho={tamanho} cor={cor} /></g>)}</g>;
+}
+
+function CadeirasRetangulares({w,h,cadeiras,cor}: {w:number;h:number;cadeiras:number;cor:string}) {
+  const n=Math.max(0,Math.round(cadeiras));
+  const cima=Math.ceil(n/2), baixo=n-cima;
+  const t=Math.max(4,Math.min(h*.35,w/(Math.max(cima,baixo)+1)*.7));
+  const linha=(q:number,sinal:number) => Array.from({length:q},(_,i)=><g key={`${sinal}-${i}`} transform={`translate(${-w/2+w/(q+1)*(i+1)} ${sinal*(h/2+t*.75)}) rotate(${sinal<0?180:0})`}><Cadeira tamanho={t} cor={cor} /></g>);
+  return <g>{linha(cima,-1)}{linha(baixo,1)}</g>;
 }
 
 const NoMesa = memo(function NoMesa({
@@ -696,6 +737,7 @@ const NoMesa = memo(function NoMesa({
   tv: boolean;
 }) {
   const pal = usePaleta();
+  const brilhoId = useId().replaceAll(":", "");
   const classico = pal === TEMAS.classico;
   const dim = dimensoesMesa(mesa);
   const traco = selecionada
@@ -706,16 +748,20 @@ const NoMesa = memo(function NoMesa({
         : "#f8fafc"
       : classico
         ? pal.ouro
-        : "transparent";
-  const larguraTraco = selecionada || destacada ? 5 : classico ? Math.max(3, dim.raio * 0.08) : 0;
-  const fonte = mesa.forma === "redonda" ? dim.raio * 0.8 : Math.min(dim.w, dim.h) * 0.6;
+        : "#ffffff66";
+  const larguraTraco = selecionada || destacada ? 5 : 2;
+  const fonteBase = mesa.forma === "redonda" ? dim.raio * 0.78 : Math.min(dim.w, dim.h) * 0.6;
+  const fonte = Math.min(fonteBase, (mesa.forma === "redonda" ? dim.raio * 1.45 : dim.w * .8) / (String(mesa.numero).length * .65));
   const corCadeira = classico ? pal.ouro : cor;
   return (
     <>
+      <defs><linearGradient id={brilhoId} x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stopColor="#fff" stopOpacity=".28"/><stop offset=".45" stopColor="#fff" stopOpacity=".03"/><stop offset="1" stopColor="#000" stopOpacity=".18"/></linearGradient></defs>
       {mesa.forma === "redonda" ? (
         <>
           <CadeirasRedondas raio={dim.raio} cadeiras={mesa.cadeiras} cor={corCadeira} />
-          <circle r={dim.raio} fill={cor} stroke={traco} strokeWidth={larguraTraco} />
+          <circle cy={5} r={dim.raio+2} fill="#000" opacity={0.28} />
+          <circle data-tampo="1" r={dim.raio} fill={cor} stroke={traco} strokeWidth={larguraTraco} />
+          <circle r={dim.raio} fill={`url(#${brilhoId})`} pointerEvents="none" />
           <circle
             r={dim.raio * 0.84}
             fill="none"
@@ -727,7 +773,9 @@ const NoMesa = memo(function NoMesa({
       ) : (
         <>
           <CadeirasRetangulares w={dim.w} h={dim.h} cadeiras={mesa.cadeiras} cor={corCadeira} />
+          <rect x={-dim.w / 2 - 2} y={-dim.h / 2 + 4} width={dim.w + 4} height={dim.h + 2} rx={14} fill="#000" opacity={0.28} />
           <rect
+            data-tampo="1"
             x={-dim.w / 2}
             y={-dim.h / 2}
             width={dim.w}
@@ -737,12 +785,14 @@ const NoMesa = memo(function NoMesa({
             stroke={traco}
             strokeWidth={larguraTraco}
           />
+          <rect x={-dim.w / 2} y={-dim.h / 2} width={dim.w} height={dim.h} rx={12} fill={`url(#${brilhoId})`} pointerEvents="none" />
+          <rect x={-dim.w / 2+7} y={-dim.h / 2+7} width={Math.max(1,dim.w-14)} height={Math.max(1,dim.h-14)} rx={8} fill="none" stroke="white" strokeOpacity={0.3} strokeWidth={1.5} />
         </>
       )}
       <text
         textAnchor="middle"
         dominantBaseline="central"
-        fill={pal.numeroMesa}
+        fill={cor === COR_EM_RESERVA ? "#1c1917" : pal.numeroMesa}
         fontSize={Math.round(fonte * (tv ? 1.05 : 1))}
         fontWeight={800}
         letterSpacing={1}
@@ -1110,6 +1160,7 @@ export function Legenda({ className, cores }: { className?: string; cores?: Core
   const itens = [
     { cor: p.disponivel, texto: "Disponível" },
     { cor: p.reservada, texto: "Reservada" },
+    { cor: COR_EM_RESERVA, texto: "Em reserva" },
     { cor: p.indisponivel, texto: "Indisponível" },
     { cor: p.atencao, texto: "Atenção" },
   ];

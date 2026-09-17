@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { MapaSalao } from "@/components/MapaSalao";
+import { COR_EM_RESERVA, useMesasEmReserva } from "@/lib/emReserva";
 import { configSalao } from "@/lib/tipos";
 import { hidratar, indicadores, useEstado, useEventoAtivo } from "@/lib/store";
 
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/tv")({
 function Tv() {
   const estado = useEstado();
   const dados = useEventoAtivo();
+  const emReserva = useMesasEmReserva(dados?.evento.id);
   const i = indicadores(dados);
   const cfg = configSalao(dados?.config);
   const cores = cfg.cores;
@@ -63,12 +65,13 @@ function Tv() {
         </div>
       </header>
 
-      <MapaSalao dados={dados} modo="tv" className={classico ? "min-h-0 flex-1 border-[#b08d4f]" : "min-h-0 flex-1 border-neutral-800"} />
+      <MapaSalao selecionadas={emReserva} dados={dados} modo="tv" className={classico ? "min-h-0 flex-1 border-[#b08d4f]" : "min-h-0 flex-1 border-neutral-800"} />
 
       <footer className="mt-4 flex items-center justify-center gap-10 text-2xl">
         {[
           { cor: cores.disponivel, texto: "Disponível" },
           { cor: cores.reservada, texto: "Reservada" },
+          { cor: COR_EM_RESERVA, texto: "Em reserva" },
           { cor: cores.indisponivel, texto: "Indisponível" },
         ].map((l) => (
           <span key={l.texto} className="flex items-center gap-3">

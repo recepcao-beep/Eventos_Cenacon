@@ -11,10 +11,13 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ConfiguracoesRouteImport } from './routes/configuracoes'
+import { Route as ConsultaRouteImport } from './routes/consulta'
 import { Route as HospedesRouteImport } from './routes/hospedes'
 import { Route as ImportarRouteImport } from './routes/importar'
 import { Route as MapaRouteImport } from './routes/mapa'
 import { Route as PainelRouteImport } from './routes/painel'
+import { Route as RelatorioRouteImport } from './routes/relatorio'
+import { Route as RotasRouteImport } from './routes/rotas'
 import { Route as TvRouteImport } from './routes/tv'
 
 const IndexRoute = IndexRouteImport.update({
@@ -25,6 +28,11 @@ const IndexRoute = IndexRouteImport.update({
 const ConfiguracoesRoute = ConfiguracoesRouteImport.update({
   id: '/configuracoes',
   path: '/configuracoes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsultaRoute = ConsultaRouteImport.update({
+  id: '/consulta',
+  path: '/consulta',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HospedesRoute = HospedesRouteImport.update({
@@ -47,6 +55,16 @@ const PainelRoute = PainelRouteImport.update({
   path: '/painel',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RelatorioRoute = RelatorioRouteImport.update({
+  id: '/relatorio',
+  path: '/relatorio',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RotasRoute = RotasRouteImport.update({
+  id: '/rotas',
+  path: '/rotas',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TvRoute = TvRouteImport.update({
   id: '/tv',
   path: '/tv',
@@ -56,29 +74,38 @@ const TvRoute = TvRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
+  '/consulta': typeof ConsultaRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
   '/painel': typeof PainelRoute
+  '/relatorio': typeof RelatorioRoute
+  '/rotas': typeof RotasRoute
   '/tv': typeof TvRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
+  '/consulta': typeof ConsultaRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
   '/painel': typeof PainelRoute
+  '/relatorio': typeof RelatorioRoute
+  '/rotas': typeof RotasRoute
   '/tv': typeof TvRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/configuracoes': typeof ConfiguracoesRoute
+  '/consulta': typeof ConsultaRoute
   '/hospedes': typeof HospedesRoute
   '/importar': typeof ImportarRoute
   '/mapa': typeof MapaRoute
   '/painel': typeof PainelRoute
+  '/relatorio': typeof RelatorioRoute
+  '/rotas': typeof RotasRoute
   '/tv': typeof TvRoute
 }
 export interface FileRouteTypes {
@@ -86,38 +113,50 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/configuracoes'
+    | '/consulta'
     | '/hospedes'
     | '/importar'
     | '/mapa'
     | '/painel'
+    | '/relatorio'
+    | '/rotas'
     | '/tv'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/configuracoes'
+    | '/consulta'
     | '/hospedes'
     | '/importar'
     | '/mapa'
     | '/painel'
+    | '/relatorio'
+    | '/rotas'
     | '/tv'
   id:
     | '__root__'
     | '/'
     | '/configuracoes'
+    | '/consulta'
     | '/hospedes'
     | '/importar'
     | '/mapa'
     | '/painel'
+    | '/relatorio'
+    | '/rotas'
     | '/tv'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ConfiguracoesRoute: typeof ConfiguracoesRoute
+  ConsultaRoute: typeof ConsultaRoute
   HospedesRoute: typeof HospedesRoute
   ImportarRoute: typeof ImportarRoute
   MapaRoute: typeof MapaRoute
   PainelRoute: typeof PainelRoute
+  RelatorioRoute: typeof RelatorioRoute
+  RotasRoute: typeof RotasRoute
   TvRoute: typeof TvRoute
 }
 
@@ -135,6 +174,13 @@ declare module '@tanstack/react-router' {
       path: '/configuracoes'
       fullPath: '/configuracoes'
       preLoaderRoute: typeof ConfiguracoesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/consulta': {
+      id: '/consulta'
+      path: '/consulta'
+      fullPath: '/consulta'
+      preLoaderRoute: typeof ConsultaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/hospedes': {
@@ -165,6 +211,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PainelRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/relatorio': {
+      id: '/relatorio'
+      path: '/relatorio'
+      fullPath: '/relatorio'
+      preLoaderRoute: typeof RelatorioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/rotas': {
+      id: '/rotas'
+      path: '/rotas'
+      fullPath: '/rotas'
+      preLoaderRoute: typeof RotasRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tv': {
       id: '/tv'
       path: '/tv'
@@ -178,10 +238,13 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ConfiguracoesRoute: ConfiguracoesRoute,
+  ConsultaRoute: ConsultaRoute,
   HospedesRoute: HospedesRoute,
   ImportarRoute: ImportarRoute,
   MapaRoute: MapaRoute,
   PainelRoute: PainelRoute,
+  RelatorioRoute: RelatorioRoute,
+  RotasRoute: RotasRoute,
   TvRoute: TvRoute,
 }
 export const routeTree = rootRouteImport

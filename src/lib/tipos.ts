@@ -70,6 +70,12 @@ export interface Elemento {
   opacidade?: number | undefined;
 }
 
+export interface CadeiraExtra {
+  apartamento: string;
+  mesaId: string;
+  quantidade: number;
+}
+
 export interface Reserva {
   id: string;
   codigo: string;
@@ -79,6 +85,8 @@ export interface Reserva {
   pessoas: number;
   criadoEm: string;
   impressoes: number;
+  observacao?: string;
+  cadeirasExtras?: CadeiraExtra[];
 }
 
 export interface Evento {
@@ -103,6 +111,9 @@ export interface CoresMesa {
 /** Tema visual do mapa: "escuro" (operacional) ou "classico" (creme/verde/dourado). */
 export type TemaMapa = "escuro" | "classico";
 
+export interface PontoRota { x: number; y: number; andar: 0 | 1; }
+export interface ConfigRotas { entrada: {x:number;y:number}; limiteMezanino: number; folga: number; }
+
 export interface ConfigSalao {
   largura: number;
   altura: number;
@@ -111,6 +122,7 @@ export interface ConfigSalao {
   cores: CoresMesa;
   snapModo: ModoEncaixe;
   tema: TemaMapa;
+  opacidadePlanta: number;
 }
 
 /** Configuração parcial: qualquer campo (inclusive cores avulsas) pode faltar. */
@@ -192,6 +204,7 @@ export interface DadosEvento {
   reservas: Reserva[];
   config?: ConfigSalaoParcial | undefined;
   ticket?: ConfigTicketParcial | undefined;
+  rotas?: ConfigRotas;
 }
 
 
@@ -204,7 +217,7 @@ export interface EstadoApp {
 
 export const CORES_STATUS = {
   disponivel: "#22c55e",
-  reservada: "#2563eb",
+  reservada: "#dc2626",
   indisponivel: "#6b7280",
   atencao: "#dc2626",
 } as const;
@@ -237,7 +250,7 @@ export const TEMAS: Record<TemaMapa, PaletaTema> = {
     corGrade: "#e2d7bf",
     cores: {
       disponivel: "#14532d",
-      reservada: "#1d4ed8",
+      reservada: "#dc2626",
       indisponivel: "#8a8477",
       atencao: "#b91c1c",
     },
@@ -256,6 +269,7 @@ export const CONFIG_PADRAO: ConfigSalao = {
   cores: { ...CORES_STATUS },
   snapModo: "intersecao",
   tema: "escuro",
+  opacidadePlanta: 0.22,
 };
 
 /** Configuração completa do salão, preenchendo o que ainda não foi personalizado. */
@@ -268,7 +282,7 @@ export function configSalao(parcial?: ConfigSalaoParcial | undefined): ConfigSal
     corGrade: base.corGrade,
     ...(parcial ?? {}),
     tema,
-    cores: { ...base.cores, ...(parcial?.cores ?? {}) },
+    cores: { ...base.cores, ...(parcial?.cores ?? {}), reservada: CORES_STATUS.reservada },
   };
 
 }

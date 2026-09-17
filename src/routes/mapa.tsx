@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { aguardarSincronizacao } from '@/lib/nuvem';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layout, SemEvento } from "@/components/Layout";
 import {
@@ -21,6 +22,9 @@ import {
   alinharMesasEmGrade,
   aplicarMapaPadrao,
   atualizarElemento,
+  moverGrupo,
+  removerElementos,
+  atualizarDetalhesReserva,
   atualizarMesa,
   cancelarReserva,
   criarReserva,
@@ -39,6 +43,7 @@ import {
 import { alternarSelecao, definirSelecao, useSelecao } from "@/lib/selecao";
 import type {
   CoresMesa,
+  CadeiraExtra,
   Elemento,
   Reserva,
   TemaMapa,
@@ -50,6 +55,8 @@ import {
   pessoasDoApto,
 } from "@/lib/tipos";
 
+import { publicarMesasEmReserva } from "@/lib/emReserva";
+import { DetalhesReserva } from "@/components/DetalhesReserva";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/mapa")({
@@ -142,7 +149,11 @@ function CampoNumero({
         −
       </Button>
       <Input
-        className="h-8 w-20"
+        className="h-8 min-w-0 flex-1"
+        aria-label={rotulo}
+        min={min}
+        max={max}
+        step={passo}
         type="number"
         value={valor}
         onChange={(e) => ajustar(Number(e.target.value))}
@@ -162,6 +173,11 @@ function Mapa() {
   const [mesasEscolhidas, setMesasEscolhidas] = useState<string[]>([]);
   const [mesaFoco, setMesaFoco] = useState<string | null>(null);
   const [elementoFoco, setElementoFoco] = useState<string | null>(null);
+  const [elementosEscolhidos, setElementosEscolhidos] = useState<string[]>([]);
+  const [ferramenta, setFerramenta] = useState<"selecionar" | "mover">("selecionar");
+  const [observacao, setObservacao] = useState("");
+  const [extras, setExtras] = useState<CadeiraExtra[]>([]);
+  const [edicaoReserva, setEdicaoReserva] = useState<Reserva | null>(null);
   const [busca, setBusca] = useState("");
   const [ticket, setTicket] = useState<Reserva | null>(null);
   const inputImagem = useRef<HTMLInputElement>(null);
@@ -198,6 +214,15 @@ function Mapa() {
   useEffect(() => {
     if (modo !== "editor") return;
     const onKey = (e: KeyboardEvent) => {
+      const alvo = e.target;
+      if (alvo instanceof HTMLElement && (alvo.isContentEditable || alvo.closest("input, textarea, select, [role='dialog']"))) return;
+      if (e.key === "Delete" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && idAtivo && elementosEscolhidos.length > 0 && !ticket) {
+        e.preventDefault();
+        removerElementos(idAtivo, elementosEscolhidos);
+        setElementosEscolhidos([]);
+        setElementoFoco(null);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       const tecla = e.key.toLowerCase();
       if (tecla === "z" && !e.shiftKey) {
@@ -210,7 +235,21 @@ function Mapa() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [modo, acaoDesfazer, acaoRefazer]);
+  }, [modo, acaoDesfazer, acaoRefazer, idAtivo, elementosEscolhidos, ticket]);
+
+  useEffect(() => {
+    setMesasEscolhidas([]);
+    setElementosEscolhidos([]);
+    setMesaFoco(null);
+    setElementoFoco(null);
+  }, [idAtivo, modo]);
+
+  useEffect(() => {
+    if (!idAtivo || modo !== "operacao") return;
+    return publicarMesasEmReserva(idAtivo, mesasEscolhidas);
+  }, [idAtivo, modo, mesasEscolhidas]);
+
+  useEffect(() => { setObservacao(""); setExtras([]); setEdicaoReserva(null); setTicket(null); }, [idAtivo]);
 
   const encontrados = useMemo(() => {
     if (!dados) return [];
@@ -258,7 +297,9 @@ function Mapa() {
   }
   const aptosSelecionados = dados.apartamentos.filter((a) => selecao.includes(a.numero));
   const pessoas = aptosSelecionados.reduce((s, a) => s + pessoasDoApto(a), 0);
-  const capacidade = mesasEscolhidas.reduce(
+  const extrasAtivos = extras.filter((e) => selecao.includes(e.apartamento) && mesasEscolhidas.includes(e.mesaId));
+  const totalExtras = extrasAtivos.reduce((s, e) => s + e.quantidade, 0);
+  const capacidade = totalExtras + mesasEscolhidas.reduce(
     (s, id) => s + (dados.mesas.find((m) => m.id === id)?.cadeiras ?? 0),
     0,
   );
@@ -269,7 +310,7 @@ function Mapa() {
     .filter((m) => statusMesa(dados, m) === "disponivel" && pessoas > 0 && m.cadeiras >= pessoas)
     .map((m) => m.id);
 
-  function confirmarReserva() {
+  async function confirmarReserva() {
     if (!dados) return;
     if (!selecao.length) {
       toast.error("Selecione ao menos um apartamento");
@@ -283,28 +324,37 @@ function Mapa() {
       toast.error(`Capacidade insuficiente: ${pessoas} pessoas para ${capacidade} cadeiras.`);
       return;
     }
+    try {
     const reserva = criarReserva(eventoId, {
       mesaIds: mesasEscolhidas,
       apartamentos: [...selecao],
       responsavel,
       pessoas,
+      observacao,
+      cadeirasExtras: extrasAtivos,
     });
     if (!reserva) {
       toast.error("Uma das mesas já pertence a outra reserva");
       return;
     }
+    await aguardarSincronizacao();
     if (capacidade > pessoas)
       toast.warning(`Reserva confirmada com ${capacidade - pessoas} lugares sobrando.`);
     else toast.success("Reserva confirmada. A mesa ficou bloqueada por inteiro.");
     setTicket(reserva);
+    setObservacao("");
+    setExtras([]);
     setMesasEscolhidas([]);
     definirSelecao([]);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'A reserva não foi confirmada na nuvem.');
+    }
   }
 
   return (
     <Layout>
-      <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
-        <div>
+      <div className="grid gap-4 items-start lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 lg:sticky lg:top-24">
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <Tabs value={modo} onValueChange={(v) => setModo(v as typeof modo)}>
               <TabsList>
@@ -317,6 +367,9 @@ function Mapa() {
 
           {modo === "editor" ? (
             <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border p-2 text-sm">
+              <Button size="sm" variant={ferramenta === "selecionar" ? "default" : "outline"} onClick={() => setFerramenta("selecionar")}>Selecionar área</Button>
+              <Button size="sm" variant={ferramenta === "mover" ? "default" : "outline"} onClick={() => setFerramenta("mover")}>Mover mapa</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setMesasEscolhidas([]); setElementosEscolhidos([]); setMesaFoco(null); setElementoFoco(null); }}>Limpar seleção</Button>
               <span className="font-medium">Grade</span>
               <label className="flex items-center gap-2">
                 <Checkbox
@@ -384,7 +437,7 @@ function Mapa() {
                   ↷ Refazer
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  {mesasEscolhidas.length} mesa(s) selecionada(s)
+                  {mesasEscolhidas.length + elementosEscolhidos.length} item(ns) selecionado(s)
                 </span>
               </div>
             </div>
@@ -399,16 +452,17 @@ function Mapa() {
             gradeVisivel={gradeVisivel}
             selecionadas={mesasEscolhidas}
             destacadas={modo === "operacao" ? sugeridas : []}
-            elementoSelecionadoId={elementoFoco}
+            elementosSelecionados={elementosEscolhidos}
+            ferramenta={ferramenta}
+            onSelecaoEditor={(mesas, elementos) => {
+              setMesasEscolhidas(mesas); setElementosEscolhidos(elementos);
+              setMesaFoco(mesas.length === 1 && !elementos.length ? mesas[0]! : null);
+              setElementoFoco(elementos.length === 1 && !mesas.length ? elementos[0]! : null);
+            }}
+            onMoverGrupo={(itens, primeira) => moverGrupo(eventoId, itens, primeira)}
             onClickMesa={(mesa) => {
               setMesaFoco(mesa.id);
               setElementoFoco(null);
-              if (modo === "editor") {
-                setMesasEscolhidas((m) =>
-                  m.includes(mesa.id) ? m.filter((x) => x !== mesa.id) : [...m, mesa.id],
-                );
-                return;
-              }
               if (modo !== "operacao") return;
               const status = statusMesa(dados, mesa);
               if (status === "reservada" || status === "atencao") {
@@ -424,20 +478,14 @@ function Mapa() {
                 m.includes(mesa.id) ? m.filter((x) => x !== mesa.id) : [...m, mesa.id],
               );
             }}
-            onClickElemento={(el) => {
-              setElementoFoco(el.id);
-              setMesaFoco(null);
-            }}
-            onMoverMesa={(id, x, y) => atualizarMesa(eventoId, id, { x, y })}
-            onMoverElemento={(id, x, y) => atualizarElemento(eventoId, id, { x, y })}
           />
           <p className="mt-2 text-xs text-muted-foreground">
-            Use a roda do mouse para aproximar e arraste o fundo para mover o salão.
-            {modo === "editor" ? " No editor, arraste mesas e elementos destravados." : ""}
+            Use a roda do mouse para aproximar.
+            {modo === "editor" ? " No editor: Shift/Ctrl + clique adiciona ou remove itens da seleção; arraste uma área vazia para selecionar. Arraste um item selecionado para mover o grupo. Alt + arrasto move o mapa. Elementos travados ficam no lugar. DEL exclui elementos; Ctrl+Z desfaz o movimento inteiro." : " Arraste o fundo para mover o salão."}
           </p>
         </div>
 
-        <div className="space-y-4">
+        <div className="flex min-w-0 flex-col gap-4 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:pr-2">
           {modo === "operacao" ? (
             <>
               <section className="rounded-lg border p-3">
@@ -511,6 +559,7 @@ function Mapa() {
                     Sobrarão {capacidade - pessoas} lugares (a mesa fica bloqueada por inteiro).
                   </p>
                 ) : null}
+                <DetalhesReserva dados={dados} apartamentos={selecao} mesaIds={mesasEscolhidas} observacao={observacao} extras={extrasAtivos} onObservacao={setObservacao} onExtras={setExtras} />
                 <Button className="mt-3 w-full" onClick={confirmarReserva}>
                   Confirmar reserva
                 </Button>
@@ -533,7 +582,10 @@ function Mapa() {
                         <p className="text-xs text-muted-foreground">
                           {r.responsavel} · Apto {r.apartamentos.join(", ")} · {r.pessoas} pessoas
                         </p>
-                        <div className="mt-1 flex gap-2">
+                        {r.observacao ? <p className="mt-2 whitespace-pre-wrap break-words">{r.observacao}</p> : null}
+                        {(r.cadeirasExtras ?? []).map((e, i) => <p key={i} className="text-xs">+{e.quantidade} cadeira(s) · Quarto {e.apartamento} · Mesa {dados.mesas.find((m) => m.id === e.mesaId)?.numero}</p>)}
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          <Button size="sm" variant="outline" onClick={() => setEdicaoReserva({...r, cadeirasExtras: [...(r.cadeirasExtras ?? [])]})}>Editar detalhes</Button>
                           <Button size="sm" variant="outline" onClick={() => setTicket(r)}>
                             Ticket
                           </Button>
@@ -602,6 +654,8 @@ function Mapa() {
 
               <section className="space-y-3 rounded-lg border p-3 text-sm">
                 <h2 className="font-semibold">Salão: tema, tamanho, cores e imagens</h2>
+                <CampoNumero rotulo="Fundo (%)" valor={Math.round(cfg.opacidadePlanta * 100)} min={0} max={100} passo={5} onChange={(v) => definirConfig(eventoId, {opacidadePlanta: v / 100})} />
+                <p className="text-xs text-muted-foreground">Planta do salão em segundo plano. Use 0% para ocultar.</p>
                 <div>
                   <p className="mb-1 text-xs text-muted-foreground">Tema visual</p>
                   <div className="flex gap-2">
@@ -652,7 +706,6 @@ function Mapa() {
                   {(
                     [
                       ["disponivel", "Mesa livre"],
-                      ["reservada", "Reservada"],
                       ["atencao", "Atenção"],
                       ["indisponivel", "Indisponível"],
                     ] as Array<[keyof CoresMesa, string]>
@@ -833,7 +886,7 @@ function Mapa() {
               </section>
 
               {mesaAtual ? (
-                <section className="space-y-2 rounded-lg border p-3 text-sm">
+                <section className="order-first space-y-2 rounded-lg border p-3 text-sm">
                   <h2 className="font-semibold">Mesa {mesaAtual.numero}</h2>
 
                   <CampoNumero
@@ -949,7 +1002,7 @@ function Mapa() {
               ) : null}
 
               {elementoAtual ? (
-                <section className="space-y-2 rounded-lg border p-3 text-sm">
+                <section className="order-first space-y-2 rounded-lg border p-3 text-sm">
                   <h2 className="font-semibold">
                     Elemento do salão · {NOMES_ELEMENTO[elementoAtual.tipo]}
                   </h2>
@@ -961,6 +1014,25 @@ function Mapa() {
                       atualizarElemento(eventoId, elementoAtual.id, { texto: e.target.value })
                     }
                   />
+                  {elementoAtual.tipo === "imagem" ? (
+                    <div className="space-y-2 rounded-md bg-muted p-3">
+                      <p className="text-xs font-medium">Escala proporcional</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[0.8, 1.25].map((fator) => (
+                          <Button key={fator} size="sm" variant="outline" onClick={() => {
+                            const escala = Math.min(4000 / elementoAtual.w, 3000 / elementoAtual.h,
+                              Math.max(10 / elementoAtual.w, 10 / elementoAtual.h, fator));
+                            atualizarElemento(eventoId, elementoAtual.id, {
+                              w: elementoAtual.w * escala, h: elementoAtual.h * escala,
+                            });
+                          }}>
+                            {fator < 1 ? "− Diminuir" : "+ Aumentar"}
+                          </Button>
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">Mantém a proporção da imagem. DEL exclui; Ctrl+Z desfaz.</p>
+                    </div>
+                  ) : null}
                   <CampoNumero
                     rotulo="Largura"
                     valor={elementoAtual.w}
@@ -1037,6 +1109,8 @@ function Mapa() {
                           w: elementoAtual.w,
                           h: elementoAtual.h,
                           rot: elementoAtual.rot,
+                          imagemId: elementoAtual.imagemId,
+                          opacidade: elementoAtual.opacidade,
                         })
                       }
                     >
@@ -1059,6 +1133,21 @@ function Mapa() {
           )}
         </div>
       </div>
+
+      {edicaoReserva ? (
+        <div role="dialog" aria-modal="true" aria-label="Editar reserva" className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-xl border bg-background p-5">
+            <h2 className="text-lg font-semibold">Detalhes · {edicaoReserva.codigo}</h2>
+            <DetalhesReserva dados={dados} apartamentos={edicaoReserva.apartamentos} mesaIds={edicaoReserva.mesaIds} observacao={edicaoReserva.observacao ?? ""} extras={edicaoReserva.cadeirasExtras ?? []}
+              onObservacao={(observacao) => setEdicaoReserva({...edicaoReserva, observacao})}
+              onExtras={(cadeirasExtras) => setEdicaoReserva({...edicaoReserva, cadeirasExtras})} />
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEdicaoReserva(null)}>Voltar</Button>
+              <Button onClick={async () => { try { atualizarDetalhesReserva(eventoId, edicaoReserva.id, edicaoReserva.observacao ?? "", edicaoReserva.cadeirasExtras ?? []); await aguardarSincronizacao(); setEdicaoReserva(null); toast.success("Detalhes salvos"); } catch { toast.error("Os detalhes ainda não foram confirmados na nuvem."); } }}>Salvar detalhes</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {ticket ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4 print:static print:bg-transparent print:p-0">

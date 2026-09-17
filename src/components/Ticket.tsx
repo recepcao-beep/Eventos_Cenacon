@@ -3,6 +3,8 @@ import QRCode from "qrcode";
 import type { DadosEvento, Reserva } from "@/lib/tipos";
 import { configTicket } from "@/lib/tipos";
 import { registrarImpressao } from "@/lib/store";
+import { aguardarSincronizacao } from '@/lib/nuvem';
+import { toast } from 'sonner';
 
 export const LINK_FESTA =
   "https://power-beaufort-1c4.notion.site/FUNCIONAMENTO-DA-FESTA-3dc7708664018002a80ce4650b9c1981?source=copy_link";
@@ -56,6 +58,8 @@ export function TicketTermico({ dados, reserva }: { dados: DadosEvento; reserva:
       <div>Responsável: {reserva.responsavel}</div>
       <div>Apartamento(s): {reserva.apartamentos.join(", ")}</div>
       <div>Pessoas: {reserva.pessoas}</div>
+      {reserva.observacao ? <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>Observações: {reserva.observacao}</div> : null}
+      {(reserva.cadeirasExtras ?? []).map((extra, i) => <div key={i}>Cadeiras extras: {extra.quantidade} · Quarto {extra.apartamento} · Mesa {dados.mesas.find((m) => m.id === extra.mesaId)?.numero ?? "—"}</div>)}
       <div>Código: {reserva.codigo}</div>
       <div>Emissão: {emissao}</div>
       {reserva.impressoes > 0 ? <div>** REIMPRESSÃO **</div> : null}
@@ -145,7 +149,11 @@ export function TicketTermico({ dados, reserva }: { dados: DadosEvento; reserva:
   );
 }
 
-export function imprimirTicket(eventoId: string, reservaId: string) {
-  registrarImpressao(eventoId, reservaId);
-  setTimeout(() => window.print(), 60);
+export async function imprimirTicket(eventoId: string, reservaId: string) {
+  try {
+    await aguardarSincronizacao();
+    registrarImpressao(eventoId, reservaId);
+    await aguardarSincronizacao();
+    setTimeout(() => window.print(), 60);
+  } catch { toast.error('Aguarde a confirmação do salvamento na nuvem antes de imprimir.'); }
 }
