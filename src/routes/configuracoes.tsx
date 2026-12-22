@@ -47,7 +47,7 @@ function Pagina() {
 
   return (
     <Layout>
-      <h1 className="mb-1 text-2xl font-semibold">Configurações</h1>
+      <h1 className="mb-1 titulo-pagina">Etiqueta térmica</h1>
       <p className="mb-4 text-sm text-muted-foreground">
         Ajuste a aparência da etiqueta térmica. O modelo abaixo é apenas uma prévia
         {exemploReal ? " da primeira reserva" : " com dados de exemplo"}; as mudanças valem para

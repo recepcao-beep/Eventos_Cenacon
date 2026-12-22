@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import QRCode from "qrcode";
 import type { DadosEvento, Reserva } from "@/lib/tipos";
 import { configTicket } from "@/lib/tipos";
 import { registrarImpressao } from "@/lib/store";
-import { aguardarSincronizacao } from '@/lib/nuvem';
-import { toast } from 'sonner';
+import { aguardarSincronizacao } from "@/lib/nuvem";
+import { toast } from "sonner";
 
 export const LINK_FESTA =
   "https://power-beaufort-1c4.notion.site/FUNCIONAMENTO-DA-FESTA-3dc7708664018002a80ce4650b9c1981?source=copy_link";
@@ -21,14 +20,19 @@ function useQrCode(texto: string) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let vivo = true;
-    void QRCode.toDataURL(texto, {
-      margin: 1,
-      width: 640,
-      errorCorrectionLevel: "M",
-      color: { dark: "#000000", light: "#ffffff" },
-    }).then((d) => {
-      if (vivo) setUrl(d);
-    });
+    // Carregado só quando há um ticket na tela.
+    void import("qrcode")
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(texto, {
+          margin: 1,
+          width: 640,
+          errorCorrectionLevel: "M",
+          color: { dark: "#000000", light: "#ffffff" },
+        }),
+      )
+      .then((d) => {
+        if (vivo) setUrl(d);
+      });
     return () => {
       vivo = false;
     };
@@ -58,8 +62,17 @@ export function TicketTermico({ dados, reserva }: { dados: DadosEvento; reserva:
       <div>Responsável: {reserva.responsavel}</div>
       <div>Apartamento(s): {reserva.apartamentos.join(", ")}</div>
       <div>Pessoas: {reserva.pessoas}</div>
-      {reserva.observacao ? <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>Observações: {reserva.observacao}</div> : null}
-      {(reserva.cadeirasExtras ?? []).map((extra, i) => <div key={i}>Cadeiras extras: {extra.quantidade} · Quarto {extra.apartamento} · Mesa {dados.mesas.find((m) => m.id === extra.mesaId)?.numero ?? "—"}</div>)}
+      {reserva.observacao ? (
+        <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          Observações: {reserva.observacao}
+        </div>
+      ) : null}
+      {(reserva.cadeirasExtras ?? []).map((extra, i) => (
+        <div key={i}>
+          Cadeiras extras: {extra.quantidade} · Quarto {extra.apartamento} · Mesa{" "}
+          {dados.mesas.find((m) => m.id === extra.mesaId)?.numero ?? "—"}
+        </div>
+      ))}
       <div>Código: {reserva.codigo}</div>
       <div>Emissão: {emissao}</div>
       {reserva.impressoes > 0 ? <div>** REIMPRESSÃO **</div> : null}
@@ -68,7 +81,9 @@ export function TicketTermico({ dados, reserva }: { dados: DadosEvento; reserva:
 
   const blocoQr =
     t.qrPosicao === "oculto" ? null : (
-      <div style={{ textAlign: t.qrAlinhamento, fontSize: `${t.tamanhoTexto}px`, fontWeight: peso }}>
+      <div
+        style={{ textAlign: t.qrAlinhamento, fontSize: `${t.tamanhoTexto}px`, fontWeight: peso }}
+      >
         <div style={{ lineHeight: t.entrelinha }}>{t.textoQr}</div>
         {qr ? (
           <img
@@ -155,5 +170,7 @@ export async function imprimirTicket(eventoId: string, reservaId: string) {
     registrarImpressao(eventoId, reservaId);
     await aguardarSincronizacao();
     setTimeout(() => window.print(), 60);
-  } catch { toast.error('Aguarde a confirmação do salvamento na nuvem antes de imprimir.'); }
+  } catch {
+    toast.error("Aguarde a confirmação do salvamento na nuvem antes de imprimir.");
+  }
 }

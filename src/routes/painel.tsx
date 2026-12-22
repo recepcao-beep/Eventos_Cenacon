@@ -1,8 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Layout, SemEvento } from "@/components/Layout";
-import { Card, CardContent } from "@/components/ui/card";
+import { Carregando, Layout, SemEvento } from "@/components/Layout";
 import { Legenda } from "@/components/MapaSalao";
-import { indicadores, useEstado, useEventoAtivo } from "@/lib/store";
+import { MiniSalao } from "@/components/MiniSalao";
+import { Button } from "@/components/ui/button";
+import { contarMesas, indicadores, situacaoDasMesas, useEstado, useEventoAtivo } from "@/lib/store";
+import { configSalao, quando } from "@/lib/tipos";
 
 export const Route = createFileRoute("/painel")({
   head: () => ({
@@ -23,27 +25,23 @@ export const Route = createFileRoute("/painel")({
   component: Painel,
 });
 
-function Indicador({
-  titulo,
+function Numero({
   valor,
+  titulo,
   detalhe,
-  cor,
 }: {
+  valor: number;
   titulo: string;
-  valor: number | string;
-  detalhe?: string;
-  cor?: string;
+  detalhe?: string | undefined;
 }) {
   return (
-    <Card>
-      <CardContent className="p-5">
-        <p className="text-sm text-muted-foreground">{titulo}</p>
-        <p className="mt-1 text-4xl font-bold" style={cor ? { color: cor } : undefined}>
-          {valor}
-        </p>
-        {detalhe ? <p className="mt-1 text-xs text-muted-foreground">{detalhe}</p> : null}
-      </CardContent>
-    </Card>
+    <div className="flex items-baseline justify-between gap-4 py-3">
+      <dt>
+        {titulo}
+        {detalhe ? <span className="block text-sm text-muted-foreground">{detalhe}</span> : null}
+      </dt>
+      <dd className="text-2xl leading-none font-semibold tabular-nums">{valor}</dd>
+    </div>
   );
 }
 
@@ -52,7 +50,7 @@ function Painel() {
   const dados = useEventoAtivo();
   const i = indicadores(dados);
 
-  if (!estado.hidratado) return <Layout>Carregando…</Layout>;
+  if (!estado.hidratado) return <Carregando />;
   if (!dados)
     return (
       <Layout>
@@ -60,64 +58,112 @@ function Painel() {
       </Layout>
     );
 
+  const participantes = i.hospedesAlocados + i.hospedesPendentes;
+  const feito = participantes ? Math.round((i.hospedesAlocados / participantes) * 100) : 0;
+  const cores = configSalao(dados.config).cores;
+
   return (
     <Layout>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">
-            {dados.evento.nome} · {dados.evento.salao} · {dados.evento.data} às {dados.evento.hora}
-          </p>
-        </div>
-        <Legenda />
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Indicador titulo="Apartamentos" valor={i.apartamentos} detalhe={`${i.hospedes} hóspedes na casa`} />
-        <Indicador
-          titulo="Apartamentos com reserva"
-          valor={i.aptosAlocados}
-          detalhe={`${i.hospedesAlocados} hóspedes com mesa`}
-          cor="#2563eb"
-        />
-        <Indicador
-          titulo="Apartamentos pendentes"
-          valor={i.aptosPendentes}
-          detalhe={`${i.hospedesPendentes} hóspedes sem mesa`}
-          cor="#dc2626"
-        />
-        <Indicador titulo="Lugares não utilizados" valor={i.lugaresOciosos} detalhe="Cadeiras reservadas e vazias" />
-        <Indicador titulo="Mesas disponíveis" valor={i.mesasDisponiveis} cor="#16a34a" />
-        <Indicador titulo="Mesas reservadas" valor={i.mesasReservadas} cor="#dc2626" />
-        <Indicador titulo="Mesas indisponíveis" valor={i.mesasBloqueadas} cor="#6b7280" />
-        <Indicador
-          titulo="Capacidade do salão"
-          valor={i.capacidadeTotal}
-          detalhe={`${i.mesasTotal} mesas montadas`}
-        />
-      </div>
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Link
-          to="/hospedes"
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-        >
-          Ver {i.aptosPendentes} pendências
-        </Link>
-        <Link to="/mapa" className="rounded-md border px-4 py-2 text-sm hover:bg-accent">
-          Abrir mapa do salão
-        </Link>
-        <Link to="/importar" className="rounded-md border px-4 py-2 text-sm hover:bg-accent">
-          Importar hóspedes do HITS
-        </Link>
+      <div className="mb-5">
+        <h1 className="titulo-pagina">{dados.evento.nome}</h1>
+        <p className="text-muted-foreground">
+          {quando(dados.evento)}, {dados.evento.salao}
+        </p>
       </div>
 
       {i.capacidadeTotal < i.hospedes ? (
-        <p className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
-          Atenção: a capacidade montada ({i.capacidadeTotal} lugares) é menor que o número de
-          hóspedes na casa ({i.hospedes}).
+        <p className="mb-4 rounded-xl border border-destructive/60 bg-destructive/15 px-4 py-3 text-sm">
+          O salão tem {i.capacidadeTotal} lugares para {i.hospedes} hóspedes na casa. Faltam{" "}
+          {i.hospedes - i.capacidadeTotal}.
         </p>
       ) : null}
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_400px]">
+        <section className="painel flex flex-col gap-4 sm:p-6">
+          <div>
+            <p className="font-titulo text-3xl leading-tight sm:text-4xl">
+              {participantes === 0
+                ? "Importe os hóspedes para começar"
+                : i.hospedesPendentes === 0
+                  ? "Todos os hóspedes já têm mesa"
+                  : `${i.hospedesPendentes} hóspedes ainda sem mesa`}
+            </p>
+            {participantes > 0 ? (
+              <>
+                <div
+                  role="progressbar"
+                  aria-label="Hóspedes com mesa"
+                  aria-valuenow={feito}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="mt-4 h-3 overflow-hidden rounded-full bg-background"
+                >
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${feito}%` }} />
+                </div>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {i.hospedesAlocados} de {participantes} hóspedes acomodados ({feito}%)
+                </p>
+              </>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {participantes === 0 ? (
+              <Button asChild>
+                <Link to="/importar">Importar hóspedes do HITS</Link>
+              </Button>
+            ) : (
+              <>
+                <Button asChild>
+                  <Link to="/mapa">Reservar mesas</Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/hospedes">Ver hóspedes</Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/importar">Atualizar pelo HITS</Link>
+                </Button>
+              </>
+            )}
+          </div>
+          <Link
+            to="/mapa"
+            aria-label="Abrir o mapa do salão"
+            className="block rounded-xl bg-background p-2 sm:p-4"
+          >
+            <MiniSalao dados={dados} className="h-auto w-full" />
+          </Link>
+          <Legenda cores={cores} contagem={contarMesas(situacaoDasMesas(dados))} />
+        </section>
+
+        <div className="space-y-4">
+          <section className="painel sm:px-6">
+            <h2 className="titulo-secao">Mesas e lugares</h2>
+            <dl className="mt-1 divide-y">
+              <Numero titulo="Mesas livres" valor={i.mesasDisponiveis} />
+              <Numero titulo="Mesas reservadas" valor={i.mesasReservadas} />
+              <Numero titulo="Mesas indisponíveis" valor={i.mesasBloqueadas} />
+              <Numero
+                titulo="Lugares no salão"
+                valor={i.capacidadeTotal}
+                detalhe={`${i.mesasTotal} mesas montadas`}
+              />
+              <Numero
+                titulo="Lugares sobrando"
+                valor={i.lugaresOciosos}
+                detalhe="Cadeiras vazias em mesas reservadas"
+              />
+            </dl>
+          </section>
+          <section className="painel sm:px-6">
+            <h2 className="titulo-secao">Apartamentos</h2>
+            <dl className="mt-1 divide-y">
+              <Numero titulo="Com mesa" valor={i.aptosAlocados} />
+              <Numero titulo="Sem mesa" valor={i.aptosPendentes} />
+              <Numero titulo="Na casa" valor={i.apartamentos} detalhe={`${i.hospedes} hóspedes`} />
+            </dl>
+          </section>
+        </div>
+      </div>
     </Layout>
   );
 }

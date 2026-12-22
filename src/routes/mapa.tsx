@@ -1,18 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { aguardarSincronizacao } from '@/lib/nuvem';
+import { AVISO_EDICAO, aguardarSincronizacao } from "@/lib/nuvem";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Layout, SemEvento } from "@/components/Layout";
-import {
-  Legenda,
-  MapaSalao,
-  dimensoesMesa,
-  encaixarNaGrade,
-} from "@/components/MapaSalao";
+import { Carregando, Layout, SemEvento } from "@/components/Layout";
+import { Legenda, MapaSalao, dimensoesMesa, encaixarNaGrade } from "@/components/MapaSalao";
 import { enviarImagem } from "@/lib/imagens";
 import { TicketTermico, imprimirTicket } from "@/components/Ticket";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -35,7 +29,8 @@ import {
   refazer,
   removerElemento,
   removerMesa,
-  statusMesa,
+  contarMesas,
+  situacaoDasMesas,
   useEstado,
   useEventoAtivo,
   useHistorico,
@@ -49,14 +44,12 @@ import type {
   TemaMapa,
   TipoElemento,
 } from "@/lib/tipos";
-import {
-  configSalao,
-  preajusteTema,
-  pessoasDoApto,
-} from "@/lib/tipos";
+import { configSalao, preajusteTema, pessoasDoApto } from "@/lib/tipos";
 
 import { publicarMesasEmReserva } from "@/lib/emReserva";
 import { DetalhesReserva } from "@/components/DetalhesReserva";
+import { normalizar } from "@/lib/utils";
+import { Printer, X } from "lucide-react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/mapa")({
@@ -142,23 +135,46 @@ function CampoNumero({
   onChange: (v: number) => void;
 }) {
   const ajustar = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v))));
+  // O limite só vale ao terminar de digitar; antes, "120" virava "402" no meio do caminho.
+  const [rascunho, setRascunho] = useState<string | null>(null);
+  const confirmar = () => {
+    if (rascunho !== null && rascunho.trim() !== "" && Number.isFinite(Number(rascunho)))
+      ajustar(Number(rascunho));
+    setRascunho(null);
+  };
   return (
     <div className="flex items-center gap-2">
       <span className="w-20 shrink-0 text-xs text-muted-foreground">{rotulo}</span>
-      <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={() => ajustar(valor - passo)}>
+      <Button
+        size="sm"
+        variant="outline"
+        className="size-9 p-0"
+        aria-label={`Diminuir ${rotulo}`}
+        onClick={() => ajustar(valor - passo)}
+      >
         −
       </Button>
       <Input
-        className="h-8 min-w-0 flex-1"
+        className="h-9 min-w-0 flex-1"
         aria-label={rotulo}
         min={min}
         max={max}
         step={passo}
         type="number"
-        value={valor}
-        onChange={(e) => ajustar(Number(e.target.value))}
+        value={rascunho ?? valor}
+        onChange={(e) => setRascunho(e.target.value)}
+        onBlur={confirmar}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") confirmar();
+        }}
       />
-      <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={() => ajustar(valor + passo)}>
+      <Button
+        size="sm"
+        variant="outline"
+        className="size-9 p-0"
+        aria-label={`Aumentar ${rotulo}`}
+        onClick={() => ajustar(valor + passo)}
+      >
         +
       </Button>
     </div>
@@ -180,7 +196,10 @@ function Mapa() {
   const [edicaoReserva, setEdicaoReserva] = useState<Reserva | null>(null);
   const [busca, setBusca] = useState("");
   const [ticket, setTicket] = useState<Reserva | null>(null);
+  const [confirmando, setConfirmando] = useState(false);
   const inputImagem = useRef<HTMLInputElement>(null);
+  const etapaHospedes = useRef<HTMLElement>(null);
+  const etapaConfirmar = useRef<HTMLElement>(null);
   const [grade, setGrade] = useState(100);
   const [snap, setSnap] = useState(true);
   const [gradeVisivel, setGradeVisivel] = useState(true);
@@ -215,8 +234,21 @@ function Mapa() {
     if (modo !== "editor") return;
     const onKey = (e: KeyboardEvent) => {
       const alvo = e.target;
-      if (alvo instanceof HTMLElement && (alvo.isContentEditable || alvo.closest("input, textarea, select, [role='dialog']"))) return;
-      if (e.key === "Delete" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && idAtivo && elementosEscolhidos.length > 0 && !ticket) {
+      if (
+        alvo instanceof HTMLElement &&
+        (alvo.isContentEditable || alvo.closest("input, textarea, select, [role='dialog']"))
+      )
+        return;
+      if (
+        e.key === "Delete" &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        idAtivo &&
+        elementosEscolhidos.length > 0 &&
+        !ticket
+      ) {
         e.preventDefault();
         removerElementos(idAtivo, elementosEscolhidos);
         setElementosEscolhidos([]);
@@ -249,22 +281,47 @@ function Mapa() {
     return publicarMesasEmReserva(idAtivo, mesasEscolhidas);
   }, [idAtivo, modo, mesasEscolhidas]);
 
-  useEffect(() => { setObservacao(""); setExtras([]); setEdicaoReserva(null); setTicket(null); }, [idAtivo]);
+  useEffect(() => {
+    setObservacao("");
+    setExtras([]);
+    setEdicaoReserva(null);
+    setTicket(null);
+  }, [idAtivo]);
 
   const encontrados = useMemo(() => {
     if (!dados) return [];
-    const q = busca.trim().toLowerCase();
+    const q = normalizar(busca);
     const base = dados.apartamentos.filter((a) => a.situacao !== "nao_participa");
     if (!q) return base.filter((a) => a.situacao !== "alocado").slice(0, 20);
     return base
-      .filter(
-        (a) =>
-          a.numero.includes(q) || a.hospedes.some((h) => h.nome.toLowerCase().includes(q)),
-      )
+      .filter((a) => a.numero.includes(q) || a.hospedes.some((h) => normalizar(h.nome).includes(q)))
       .slice(0, 20);
   }, [dados, busca]);
 
-  if (!estado.hidratado) return <Layout>Carregando…</Layout>;
+  const mesas = dados?.mesas;
+  const reservas = dados?.reservas;
+  const situacao = useMemo(
+    () => situacaoDasMesas({ mesas: mesas ?? [], reservas: reservas ?? [] }),
+    [mesas, reservas],
+  );
+  const contagem = useMemo(() => contarMesas(situacao), [situacao]);
+  const pessoasEscolhidas = (dados?.apartamentos ?? [])
+    .filter((a) => selecao.includes(a.numero))
+    .reduce((t, a) => t + pessoasDoApto(a), 0);
+  const sugeridas = useMemo(
+    () =>
+      (mesas ?? [])
+        .filter(
+          (m) =>
+            pessoasEscolhidas > 0 &&
+            m.cadeiras >= pessoasEscolhidas &&
+            situacao.get(m.id)?.status === "disponivel",
+        )
+        .map((m) => m.id),
+    [mesas, situacao, pessoasEscolhidas],
+  );
+
+  if (!estado.hidratado) return <Carregando />;
   if (!dados)
     return (
       <Layout>
@@ -296,27 +353,26 @@ function Mapa() {
     }
   }
   const aptosSelecionados = dados.apartamentos.filter((a) => selecao.includes(a.numero));
-  const pessoas = aptosSelecionados.reduce((s, a) => s + pessoasDoApto(a), 0);
-  const extrasAtivos = extras.filter((e) => selecao.includes(e.apartamento) && mesasEscolhidas.includes(e.mesaId));
-  const totalExtras = extrasAtivos.reduce((s, e) => s + e.quantidade, 0);
-  const capacidade = totalExtras + mesasEscolhidas.reduce(
-    (s, id) => s + (dados.mesas.find((m) => m.id === id)?.cadeiras ?? 0),
-    0,
+  const pessoas = pessoasEscolhidas;
+  const escolhidas = mesasEscolhidas.flatMap((id) => dados.mesas.find((m) => m.id === id) ?? []);
+  const extrasAtivos = extras.filter(
+    (e) => selecao.includes(e.apartamento) && mesasEscolhidas.includes(e.mesaId),
   );
+  const totalExtras = extrasAtivos.reduce((s, e) => s + e.quantidade, 0);
+  const capacidade =
+    totalExtras +
+    mesasEscolhidas.reduce((s, id) => s + (dados.mesas.find((m) => m.id === id)?.cadeiras ?? 0), 0);
   const responsavel = aptosSelecionados[0]?.hospedes.find((h) => h.titular)?.nome ?? "";
   const mesaAtual = dados.mesas.find((m) => m.id === mesaFoco) ?? null;
   const elementoAtual: Elemento | null = dados.elementos.find((e) => e.id === elementoFoco) ?? null;
-  const sugeridas = dados.mesas
-    .filter((m) => statusMesa(dados, m) === "disponivel" && pessoas > 0 && m.cadeiras >= pessoas)
-    .map((m) => m.id);
 
   async function confirmarReserva() {
-    if (!dados) return;
+    if (!dados || confirmando) return;
     if (!selecao.length) {
       toast.error("Selecione ao menos um apartamento");
       return;
     }
-    if (!mesasEscolhidas.length) {
+    if (!escolhidas.length) {
       toast.error("Escolha ao menos uma mesa");
       return;
     }
@@ -324,52 +380,101 @@ function Mapa() {
       toast.error(`Capacidade insuficiente: ${pessoas} pessoas para ${capacidade} cadeiras.`);
       return;
     }
+    const limpar = () => {
+      setObservacao("");
+      setExtras([]);
+      setMesasEscolhidas([]);
+      definirSelecao([]);
+    };
+    setConfirmando(true);
+    let reserva: Reserva | null = null;
     try {
-    const reserva = criarReserva(eventoId, {
-      mesaIds: mesasEscolhidas,
-      apartamentos: [...selecao],
-      responsavel,
-      pessoas,
-      observacao,
-      cadeirasExtras: extrasAtivos,
-    });
-    if (!reserva) {
-      toast.error("Uma das mesas já pertence a outra reserva");
-      return;
-    }
-    await aguardarSincronizacao();
-    if (capacidade > pessoas)
-      toast.warning(`Reserva confirmada com ${capacidade - pessoas} lugares sobrando.`);
-    else toast.success("Reserva confirmada. A mesa ficou bloqueada por inteiro.");
-    setTicket(reserva);
-    setObservacao("");
-    setExtras([]);
-    setMesasEscolhidas([]);
-    definirSelecao([]);
+      reserva = criarReserva(eventoId, {
+        mesaIds: escolhidas.map((m) => m.id),
+        apartamentos: [...selecao],
+        responsavel,
+        pessoas,
+        observacao,
+        cadeirasExtras: extrasAtivos,
+      });
+      if (!reserva) {
+        toast.error("Uma das mesas já pertence a outra reserva");
+        return;
+      }
+      await aguardarSincronizacao();
+      if (capacidade > pessoas)
+        toast.success(
+          `Reserva confirmada com ${capacidade - pessoas === 1 ? "1 lugar" : `${capacidade - pessoas} lugares`} sobrando.`,
+        );
+      else toast.success("Reserva confirmada. A mesa ficou bloqueada por inteiro.");
+      setTicket(reserva);
+      limpar();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'A reserva não foi confirmada na nuvem.');
+      const mensagem = e instanceof Error ? e.message : "A reserva não foi confirmada na nuvem.";
+      if (reserva) {
+        // Já está guardada neste aparelho; manter a seleção levaria a confirmar duas vezes.
+        limpar();
+        toast.warning(`${reserva.codigo}: ${mensagem}`, { duration: 10000 });
+      } else toast.error(mensagem, { id: AVISO_EDICAO });
+    } finally {
+      setConfirmando(false);
     }
   }
 
+  const progresso =
+    modo === "operacao" && (selecao.length > 0 || escolhidas.length > 0)
+      ? [
+          escolhidas.length
+            ? `Mesa ${escolhidas.map((m) => m.numero).join(", ")}`
+            : "Escolha a mesa",
+          selecao.length ? `Apto ${selecao.join(", ")}` : "Escolha o apartamento",
+        ]
+      : null;
+
   return (
     <Layout>
-      <div className="grid gap-4 items-start lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 lg:sticky lg:top-24">
-          <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div
+        className={`grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:pb-0 xl:grid-cols-[minmax(0,1fr)_380px] ${progresso ? "pb-20" : ""}`}
+      >
+        <div className="min-w-0 lg:sticky lg:top-20">
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Tabs value={modo} onValueChange={(v) => setModo(v as typeof modo)}>
               <TabsList>
-                <TabsTrigger value="operacao">Operação</TabsTrigger>
-                <TabsTrigger value="editor">Editor do salão</TabsTrigger>
+                <TabsTrigger value="operacao">Reservar mesas</TabsTrigger>
+                <TabsTrigger value="editor">Editar salão</TabsTrigger>
               </TabsList>
             </Tabs>
-            <Legenda className="ml-auto" cores={cfg.cores} />
+            <Legenda className="sm:ml-auto" cores={cfg.cores} contagem={contagem} />
           </div>
 
           {modo === "editor" ? (
-            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border p-2 text-sm">
-              <Button size="sm" variant={ferramenta === "selecionar" ? "default" : "outline"} onClick={() => setFerramenta("selecionar")}>Selecionar área</Button>
-              <Button size="sm" variant={ferramenta === "mover" ? "default" : "outline"} onClick={() => setFerramenta("mover")}>Mover mapa</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setMesasEscolhidas([]); setElementosEscolhidos([]); setMesaFoco(null); setElementoFoco(null); }}>Limpar seleção</Button>
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border bg-card p-2 text-sm">
+              <Button
+                size="sm"
+                variant={ferramenta === "selecionar" ? "default" : "outline"}
+                onClick={() => setFerramenta("selecionar")}
+              >
+                Selecionar área
+              </Button>
+              <Button
+                size="sm"
+                variant={ferramenta === "mover" ? "default" : "outline"}
+                onClick={() => setFerramenta("mover")}
+              >
+                Mover mapa
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setMesasEscolhidas([]);
+                  setElementosEscolhidos([]);
+                  setMesaFoco(null);
+                  setElementoFoco(null);
+                }}
+              >
+                Limpar seleção
+              </Button>
               <span className="font-medium">Grade</span>
               <label className="flex items-center gap-2">
                 <Checkbox
@@ -446,7 +551,7 @@ function Mapa() {
           <MapaSalao
             dados={dados}
             modo={modo}
-            className="h-[70vh]"
+            className={`h-[52dvh] min-h-80 ${modo === "editor" ? "lg:h-[calc(100dvh-20.5rem)]" : "lg:h-[calc(100dvh-13.5rem)]"}`}
             grade={grade}
             snap={snap}
             gradeVisivel={gradeVisivel}
@@ -455,7 +560,8 @@ function Mapa() {
             elementosSelecionados={elementosEscolhidos}
             ferramenta={ferramenta}
             onSelecaoEditor={(mesas, elementos) => {
-              setMesasEscolhidas(mesas); setElementosEscolhidos(elementos);
+              setMesasEscolhidas(mesas);
+              setElementosEscolhidos(elementos);
               setMesaFoco(mesas.length === 1 && !elementos.length ? mesas[0]! : null);
               setElementoFoco(elementos.length === 1 && !mesas.length ? elementos[0]! : null);
             }}
@@ -464,7 +570,7 @@ function Mapa() {
               setMesaFoco(mesa.id);
               setElementoFoco(null);
               if (modo !== "operacao") return;
-              const status = statusMesa(dados, mesa);
+              const status = situacao.get(mesa.id)?.status;
               if (status === "reservada" || status === "atencao") {
                 const r = dados.reservas.find((x) => x.mesaIds.includes(mesa.id));
                 if (r) setTicket(r);
@@ -480,26 +586,33 @@ function Mapa() {
             }}
           />
           <p className="mt-2 text-xs text-muted-foreground">
-            Use a roda do mouse para aproximar.
-            {modo === "editor" ? " No editor: Shift/Ctrl + clique adiciona ou remove itens da seleção; arraste uma área vazia para selecionar. Arraste um item selecionado para mover o grupo. Alt + arrasto move o mapa. Elementos travados ficam no lugar. DEL exclui elementos; Ctrl+Z desfaz o movimento inteiro." : " Arraste o fundo para mover o salão."}
+            <span className="lg:hidden">
+              Aproxime com dois dedos e arraste para andar pelo salão.
+            </span>
+            <span className="max-lg:hidden">
+              Use a roda do mouse para aproximar e arraste para andar pelo salão.
+            </span>
+            {modo === "editor"
+              ? " No editor: Shift/Ctrl + clique adiciona ou remove itens da seleção; arraste uma área vazia para selecionar. Arraste um item selecionado para mover o grupo. Alt + arrasto move o mapa. Elementos travados ficam no lugar. DEL exclui elementos; Ctrl+Z desfaz o movimento inteiro."
+              : null}
           </p>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto lg:pr-2">
+        <div className="flex min-w-0 flex-col gap-4 lg:max-h-[calc(100dvh-9rem)] lg:overflow-y-auto lg:pr-2">
           {modo === "operacao" ? (
             <>
-              <section className="rounded-lg border p-3">
-                <h2 className="mb-2 font-semibold">1. Hóspedes</h2>
+              <section ref={etapaHospedes} className="painel scroll-mt-20">
+                <h2 className="titulo-secao mb-3">1. Hóspedes</h2>
                 <Input
                   placeholder="Buscar apartamento ou nome"
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
                 />
-                <div className="mt-2 max-h-56 space-y-1 overflow-auto">
+                <div className="mt-2 max-h-60 overflow-auto">
                   {encontrados.map((a) => (
                     <label
                       key={a.numero}
-                      className="flex cursor-pointer items-center gap-2 rounded p-1 text-sm hover:bg-accent"
+                      className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm hover:bg-accent lg:min-h-9"
                     >
                       <Checkbox
                         checked={selecao.includes(a.numero)}
@@ -507,85 +620,135 @@ function Mapa() {
                         disabled={a.situacao === "alocado"}
                       />
                       <span className="font-medium">{a.numero}</span>
-                      <span className="truncate">
-                        {a.hospedes.find((h) => h.titular)?.nome}
-                      </span>
-                      <span className="ml-auto text-xs text-muted-foreground">
-                        {pessoasDoApto(a)}p
+                      <span className="truncate">{a.hospedes.find((h) => h.titular)?.nome}</span>
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                        {a.situacao === "alocado"
+                          ? "já tem mesa"
+                          : `${pessoasDoApto(a)} pessoa${pessoasDoApto(a) === 1 ? "" : "s"}`}
                       </span>
                     </label>
                   ))}
+                  {encontrados.length === 0 ? (
+                    <p className="p-2 text-sm text-muted-foreground">
+                      {busca
+                        ? "Nenhum apartamento com esse nome ou número."
+                        : "Todos os apartamentos já têm mesa."}
+                    </p>
+                  ) : null}
                 </div>
               </section>
 
-              <section className="rounded-lg border p-3">
-                <h2 className="mb-2 font-semibold">2. Mesas escolhidas</h2>
+              <section className="painel">
+                <h2 className="titulo-secao mb-3">2. Mesas</h2>
                 <div className="flex flex-wrap gap-2">
-                  {mesasEscolhidas.length ? (
-                    mesasEscolhidas.map((id) => {
-                      const m = dados.mesas.find((x) => x.id === id)!;
-                      return (
-                        <Badge key={id} variant="secondary">
-                          Mesa {m.numero} ({m.cadeiras} lugares)
-                        </Badge>
-                      );
-                    })
+                  {escolhidas.length ? (
+                    escolhidas.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-label={`Tirar a mesa ${m.numero}`}
+                        className="flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground"
+                        onClick={() => setMesasEscolhidas((l) => l.filter((x) => x !== m.id))}
+                      >
+                        Mesa {m.numero} ({m.cadeiras} lugares)
+                        <X className="size-4" />
+                      </button>
+                    ))
                   ) : (
                     <p className="text-sm text-muted-foreground">
-                      Clique nas mesas verdes do mapa.
+                      {pessoas
+                        ? "As mesas com contorno claro comportam o grupo. Toque em uma delas."
+                        : "Toque nas mesas livres do mapa."}
                     </p>
                   )}
                 </div>
               </section>
 
-              <section className="rounded-lg border p-3">
-                <h2 className="mb-2 font-semibold">3. Confirmação</h2>
-                <p className="text-sm">
-                  Apartamentos: <b>{selecao.join(", ") || "—"}</b>
-                </p>
-                <p className="text-sm">
-                  Responsável: <b>{responsavel || "—"}</b>
-                </p>
-                <p className="text-sm">
-                  Pessoas: <b>{pessoas}</b> · Cadeiras: <b>{capacidade}</b>
-                </p>
-                {pessoas > capacidade && mesasEscolhidas.length ? (
-                  <p className="mt-1 text-sm text-destructive">
+              <section ref={etapaConfirmar} className="painel scroll-mt-20">
+                <h2 className="titulo-secao mb-3">3. Confirmação</h2>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                  <dt className="text-muted-foreground">Apartamentos</dt>
+                  <dd className="font-semibold">{selecao.join(", ") || "Nenhum"}</dd>
+                  <dt className="text-muted-foreground">Responsável</dt>
+                  <dd className="font-semibold">{responsavel || "—"}</dd>
+                  <dt className="text-muted-foreground">Pessoas</dt>
+                  <dd className="font-semibold tabular-nums">
+                    {pessoas} para {capacidade} cadeiras
+                  </dd>
+                </dl>
+                {pessoas > capacidade && escolhidas.length ? (
+                  <p className="mt-2 text-sm text-destructive">
                     Faltam {pessoas - capacidade} lugares.
                   </p>
                 ) : null}
-                {capacidade > pessoas && mesasEscolhidas.length && pessoas > 0 ? (
-                  <p className="mt-1 text-sm text-amber-600">
-                    Sobrarão {capacidade - pessoas} lugares (a mesa fica bloqueada por inteiro).
+                {capacidade > pessoas && escolhidas.length && pessoas > 0 ? (
+                  <p className="mt-2 text-sm text-primary">
+                    {capacidade - pessoas === 1
+                      ? "Sobrará 1 lugar"
+                      : `Sobrarão ${capacidade - pessoas} lugares`}{" "}
+                    (a mesa fica bloqueada por inteiro).
                   </p>
                 ) : null}
-                <DetalhesReserva dados={dados} apartamentos={selecao} mesaIds={mesasEscolhidas} observacao={observacao} extras={extrasAtivos} onObservacao={setObservacao} onExtras={setExtras} />
-                <Button className="mt-3 w-full" onClick={confirmarReserva}>
-                  Confirmar reserva
+                <DetalhesReserva
+                  dados={dados}
+                  apartamentos={selecao}
+                  mesaIds={mesasEscolhidas}
+                  observacao={observacao}
+                  extras={extrasAtivos}
+                  onObservacao={setObservacao}
+                  onExtras={setExtras}
+                />
+                <Button
+                  className="mt-4 h-12 w-full text-base"
+                  disabled={confirmando}
+                  onClick={() => void confirmarReserva()}
+                >
+                  {confirmando ? "Confirmando…" : "Confirmar reserva"}
                 </Button>
               </section>
 
-              <section className="rounded-lg border p-3">
-                <h2 className="mb-2 font-semibold">Reservas do evento</h2>
-                <div className="max-h-64 space-y-2 overflow-auto">
+              <section className="painel">
+                <h2 className="titulo-secao mb-3">Reservas do evento ({dados.reservas.length})</h2>
+                <div className="max-h-80 divide-y overflow-auto">
                   {dados.reservas.length === 0 ? (
                     <p className="text-sm text-muted-foreground">Nenhuma reserva ainda.</p>
                   ) : (
-                    dados.reservas.map((r) => (
-                      <div key={r.id} className="rounded border p-2 text-sm">
-                        <p className="font-medium">
-                          {r.codigo} · Mesa{" "}
-                          {r.mesaIds
-                            .map((id) => dados.mesas.find((m) => m.id === id)?.numero)
-                            .join(", ")}
+                    [...dados.reservas].reverse().map((r) => (
+                      <div key={r.id} className="py-3 text-sm first:pt-0">
+                        <p className="flex justify-between gap-2 font-semibold">
+                          <span>
+                            Mesa{" "}
+                            {r.mesaIds
+                              .map((id) => dados.mesas.find((m) => m.id === id)?.numero)
+                              .join(", ")}
+                          </span>
+                          <span className="font-normal text-muted-foreground">{r.codigo}</span>
                         </p>
-                        <p className="text-xs text-muted-foreground">
-                          {r.responsavel} · Apto {r.apartamentos.join(", ")} · {r.pessoas} pessoas
+                        <p className="text-muted-foreground">
+                          {r.responsavel}, apto {r.apartamentos.join(", ")}, {r.pessoas} pessoas
                         </p>
-                        {r.observacao ? <p className="mt-2 whitespace-pre-wrap break-words">{r.observacao}</p> : null}
-                        {(r.cadeirasExtras ?? []).map((e, i) => <p key={i} className="text-xs">+{e.quantidade} cadeira(s) · Quarto {e.apartamento} · Mesa {dados.mesas.find((m) => m.id === e.mesaId)?.numero}</p>)}
-                        <div className="mt-1 flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" onClick={() => setEdicaoReserva({...r, cadeirasExtras: [...(r.cadeirasExtras ?? [])]})}>Editar detalhes</Button>
+                        {r.observacao ? (
+                          <p className="mt-2 whitespace-pre-wrap break-words">{r.observacao}</p>
+                        ) : null}
+                        {(r.cadeirasExtras ?? []).map((e, i) => (
+                          <p key={i} className="text-xs">
+                            +{e.quantidade} cadeira(s) · Quarto {e.apartamento} · Mesa{" "}
+                            {dados.mesas.find((m) => m.id === e.mesaId)?.numero}
+                          </p>
+                        ))}
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setEdicaoReserva({
+                                ...r,
+                                cadeirasExtras: [...(r.cadeirasExtras ?? [])],
+                              })
+                            }
+                          >
+                            Editar detalhes
+                          </Button>
                           <Button size="sm" variant="outline" onClick={() => setTicket(r)}>
                             Ticket
                           </Button>
@@ -608,8 +771,8 @@ function Mapa() {
             </>
           ) : (
             <>
-              <section className="rounded-lg border p-3">
-                <h2 className="mb-2 font-semibold">Montagem do salão</h2>
+              <section className="painel">
+                <h2 className="titulo-secao mb-3">Montagem do salão</h2>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" onClick={() => adicionarMesa(eventoId)}>
                     + Mesa redonda
@@ -621,14 +784,31 @@ function Mapa() {
                   >
                     + Mesa retangular
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => aplicarMapaPadrao(eventoId)}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (
+                        !dados.mesas.length ||
+                        confirm(
+                          `Trocar o salão atual pelo mapa oficial?${dados.reservas.length ? ` As ${dados.reservas.length} reservas deste evento serão apagadas.` : ""}`,
+                        )
+                      )
+                        aplicarMapaPadrao(eventoId);
+                    }}
+                  >
                     Mapa Oficial Village Inn
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => {
-                      if (confirm("Limpar todo o salão e as reservas?")) limparMapa(eventoId);
+                      if (
+                        confirm(
+                          `Esvaziar o salão?${dados.reservas.length ? ` As ${dados.reservas.length} reservas deste evento serão apagadas.` : ""}`,
+                        )
+                      )
+                        limparMapa(eventoId);
                     }}
                   >
                     Salão vazio
@@ -652,10 +832,19 @@ function Mapa() {
                 </p>
               </section>
 
-              <section className="space-y-3 rounded-lg border p-3 text-sm">
-                <h2 className="font-semibold">Salão: tema, tamanho, cores e imagens</h2>
-                <CampoNumero rotulo="Fundo (%)" valor={Math.round(cfg.opacidadePlanta * 100)} min={0} max={100} passo={5} onChange={(v) => definirConfig(eventoId, {opacidadePlanta: v / 100})} />
-                <p className="text-xs text-muted-foreground">Planta do salão em segundo plano. Use 0% para ocultar.</p>
+              <section className="space-y-3 painel text-sm">
+                <h2 className="titulo-secao">Salão: tema, tamanho, cores e imagens</h2>
+                <CampoNumero
+                  rotulo="Fundo (%)"
+                  valor={Math.round(cfg.opacidadePlanta * 100)}
+                  min={0}
+                  max={100}
+                  passo={5}
+                  onChange={(v) => definirConfig(eventoId, { opacidadePlanta: v / 100 })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Planta do salão em segundo plano. Use 0% para ocultar.
+                </p>
                 <div>
                   <p className="mb-1 text-xs text-muted-foreground">Tema visual</p>
                   <div className="flex gap-2">
@@ -753,8 +942,8 @@ function Mapa() {
                 </p>
               </section>
 
-              <section className="space-y-2 rounded-lg border p-3 text-sm">
-                <h2 className="font-semibold">Gerador de matriz de mesas</h2>
+              <section className="space-y-2 painel text-sm">
+                <h2 className="titulo-secao">Gerador de matriz de mesas</h2>
                 <CampoNumero
                   rotulo="Linhas"
                   valor={bloco.linhas}
@@ -886,8 +1075,8 @@ function Mapa() {
               </section>
 
               {mesaAtual ? (
-                <section className="order-first space-y-2 rounded-lg border p-3 text-sm">
-                  <h2 className="font-semibold">Mesa {mesaAtual.numero}</h2>
+                <section className="order-first space-y-2 painel text-sm">
+                  <h2 className="titulo-secao">Mesa {mesaAtual.numero}</h2>
 
                   <CampoNumero
                     rotulo="Número"
@@ -991,6 +1180,16 @@ function Mapa() {
                       size="sm"
                       variant="ghost"
                       onClick={() => {
+                        const reserva = dados.reservas.find((r) =>
+                          r.mesaIds.includes(mesaAtual.id),
+                        );
+                        if (
+                          reserva &&
+                          !confirm(
+                            `A mesa ${mesaAtual.numero} está reservada para ${reserva.responsavel}. Excluir mesmo assim?`,
+                          )
+                        )
+                          return;
                         removerMesa(eventoId, mesaAtual.id);
                         setMesaFoco(null);
                       }}
@@ -1002,8 +1201,8 @@ function Mapa() {
               ) : null}
 
               {elementoAtual ? (
-                <section className="order-first space-y-2 rounded-lg border p-3 text-sm">
-                  <h2 className="font-semibold">
+                <section className="order-first space-y-2 painel text-sm">
+                  <h2 className="titulo-secao">
                     Elemento do salão · {NOMES_ELEMENTO[elementoAtual.tipo]}
                   </h2>
                   <Input
@@ -1019,18 +1218,29 @@ function Mapa() {
                       <p className="text-xs font-medium">Escala proporcional</p>
                       <div className="grid grid-cols-2 gap-2">
                         {[0.8, 1.25].map((fator) => (
-                          <Button key={fator} size="sm" variant="outline" onClick={() => {
-                            const escala = Math.min(4000 / elementoAtual.w, 3000 / elementoAtual.h,
-                              Math.max(10 / elementoAtual.w, 10 / elementoAtual.h, fator));
-                            atualizarElemento(eventoId, elementoAtual.id, {
-                              w: elementoAtual.w * escala, h: elementoAtual.h * escala,
-                            });
-                          }}>
+                          <Button
+                            key={fator}
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const escala = Math.min(
+                                4000 / elementoAtual.w,
+                                3000 / elementoAtual.h,
+                                Math.max(10 / elementoAtual.w, 10 / elementoAtual.h, fator),
+                              );
+                              atualizarElemento(eventoId, elementoAtual.id, {
+                                w: elementoAtual.w * escala,
+                                h: elementoAtual.h * escala,
+                              });
+                            }}
+                          >
                             {fator < 1 ? "− Diminuir" : "+ Aumentar"}
                           </Button>
                         ))}
                       </div>
-                      <p className="text-xs text-muted-foreground">Mantém a proporção da imagem. DEL exclui; Ctrl+Z desfaz.</p>
+                      <p className="text-xs text-muted-foreground">
+                        Mantém a proporção da imagem. DEL exclui; Ctrl+Z desfaz.
+                      </p>
                     </div>
                   ) : null}
                   <CampoNumero
@@ -1134,16 +1344,69 @@ function Mapa() {
         </div>
       </div>
 
+      {progresso ? (
+        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 flex items-center gap-3 border-t border-primary/40 bg-accent px-4 py-2.5 lg:hidden print:hidden">
+          <p className="min-w-0 flex-1 text-sm">
+            {progresso.map((t) => (
+              <span key={t} className="block truncate first:font-semibold">
+                {t}
+              </span>
+            ))}
+          </p>
+          <Button
+            onClick={() =>
+              (selecao.length ? etapaConfirmar : etapaHospedes).current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              })
+            }
+          >
+            {selecao.length ? "Conferir reserva" : "Escolher hóspede"}
+          </Button>
+        </div>
+      ) : null}
+
       {edicaoReserva ? (
-        <div role="dialog" aria-modal="true" aria-label="Editar reserva" className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-xl border bg-background p-5">
-            <h2 className="text-lg font-semibold">Detalhes · {edicaoReserva.codigo}</h2>
-            <DetalhesReserva dados={dados} apartamentos={edicaoReserva.apartamentos} mesaIds={edicaoReserva.mesaIds} observacao={edicaoReserva.observacao ?? ""} extras={edicaoReserva.cadeirasExtras ?? []}
-              onObservacao={(observacao) => setEdicaoReserva({...edicaoReserva, observacao})}
-              onExtras={(cadeirasExtras) => setEdicaoReserva({...edicaoReserva, cadeirasExtras})} />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Editar reserva"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl border bg-popover p-5">
+            <h2 className="titulo-secao">Detalhes da reserva {edicaoReserva.codigo}</h2>
+            <DetalhesReserva
+              dados={dados}
+              apartamentos={edicaoReserva.apartamentos}
+              mesaIds={edicaoReserva.mesaIds}
+              observacao={edicaoReserva.observacao ?? ""}
+              extras={edicaoReserva.cadeirasExtras ?? []}
+              onObservacao={(observacao) => setEdicaoReserva({ ...edicaoReserva, observacao })}
+              onExtras={(cadeirasExtras) => setEdicaoReserva({ ...edicaoReserva, cadeirasExtras })}
+            />
             <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setEdicaoReserva(null)}>Voltar</Button>
-              <Button onClick={async () => { try { atualizarDetalhesReserva(eventoId, edicaoReserva.id, edicaoReserva.observacao ?? "", edicaoReserva.cadeirasExtras ?? []); await aguardarSincronizacao(); setEdicaoReserva(null); toast.success("Detalhes salvos"); } catch { toast.error("Os detalhes ainda não foram confirmados na nuvem."); } }}>Salvar detalhes</Button>
+              <Button variant="outline" onClick={() => setEdicaoReserva(null)}>
+                Voltar
+              </Button>
+              <Button
+                onClick={async () => {
+                  try {
+                    atualizarDetalhesReserva(
+                      eventoId,
+                      edicaoReserva.id,
+                      edicaoReserva.observacao ?? "",
+                      edicaoReserva.cadeirasExtras ?? [],
+                    );
+                    await aguardarSincronizacao();
+                    setEdicaoReserva(null);
+                    toast.success("Detalhes salvos");
+                  } catch {
+                    toast.error("Os detalhes ainda não foram confirmados na nuvem.");
+                  }
+                }}
+              >
+                Salvar detalhes
+              </Button>
             </div>
           </div>
         </div>
@@ -1154,17 +1417,21 @@ function Mapa() {
           <div className="max-h-[90vh] overflow-auto rounded-xl bg-white p-4 text-black shadow-xl print:block print:shadow-none">
             <TicketTermico dados={dados} reserva={ticket} />
             <div className="mt-4 flex justify-end gap-2 print:hidden">
-              <Button variant="outline" onClick={() => setTicket(null)}>
+              <Button
+                variant="outline"
+                className="border-black/20 bg-white text-black hover:bg-black/5 hover:text-black"
+                onClick={() => setTicket(null)}
+              >
                 Fechar
               </Button>
               <Button onClick={() => imprimirTicket(eventoId, ticket.id)}>
+                <Printer />
                 {ticket.impressoes > 0 ? "Reimprimir ticket" : "Imprimir ticket"}
               </Button>
             </div>
           </div>
         </div>
       ) : null}
-
     </Layout>
   );
 }

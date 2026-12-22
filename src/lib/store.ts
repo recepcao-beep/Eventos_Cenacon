@@ -5,7 +5,6 @@ import type {
   ConfigRotas,
   ConfigSalaoParcial,
   ConfigTicketParcial,
-
   DadosEvento,
   Elemento,
   EstadoApp,
@@ -14,7 +13,7 @@ import type {
   Reserva,
   TipoElemento,
 } from "./tipos";
-import { pessoasDoApto } from "./tipos";
+import { configSalao, pessoasDoApto } from "./tipos";
 import { apartamentosExemplo, mapaPadrao } from "./dadosExemplo";
 import { listarImagens, restaurarImagens, obterImagem } from "./imagens";
 import { limparCacheImagens } from "./imagens";
@@ -289,7 +288,11 @@ export function criarEvento(input: {
 
 export function selecionarEvento(eventoId: string) {
   if (modoNuvem()) {
-    try { localStorage.setItem('cenacon:evento-ativo', eventoId); } catch { /* A seleção continua em memória. */ }
+    try {
+      localStorage.setItem("cenacon:evento-ativo", eventoId);
+    } catch {
+      /* A seleção continua em memória. */
+    }
   }
   definir((e) => ({ ...e, eventoAtivoId: eventoId }));
 }
@@ -398,6 +401,29 @@ export function atualizarApartamento(
   atualizarEvento(eventoId, (d) => ({
     ...d,
     apartamentos: d.apartamentos.map((a) => (a.numero === numero ? { ...a, ...parcial } : a)),
+  }));
+}
+
+/** Troca o número do apartamento sem perder a mesa já reservada para ele. */
+export function renomearApartamento(eventoId: string, de: string, para: string) {
+  const trocar = (n: string) => (n === de ? para : n);
+  atualizarEvento(eventoId, (d) => ({
+    ...d,
+    apartamentos: d.apartamentos
+      .map((a) => (a.numero === de ? { ...a, numero: para } : a))
+      .sort((a, b) => a.numero.localeCompare(b.numero, "pt-BR", { numeric: true })),
+    reservas: d.reservas.map((r) =>
+      r.apartamentos.includes(de)
+        ? {
+            ...r,
+            apartamentos: r.apartamentos.map(trocar),
+            cadeirasExtras: (r.cadeirasExtras ?? []).map((e) => ({
+              ...e,
+              apartamento: trocar(e.apartamento),
+            })),
+          }
+        : r,
+    ),
   }));
 }
 
@@ -536,8 +562,8 @@ export function duplicarMesa(eventoId: string, mesaId: string) {
       ...origem,
       id: `mesa-${id()}`,
       numero,
-      x: Math.min(1260, origem.x + 60),
-      y: Math.min(860, origem.y + 60),
+      x: Math.min(configSalao(d.config).largura - 20, origem.x + 60),
+      y: Math.min(configSalao(d.config).altura - 20, origem.y + 60),
       bloqueada: false,
     };
     return { ...d, mesas: [...d.mesas, copia] };
@@ -546,13 +572,19 @@ export function duplicarMesa(eventoId: string, mesaId: string) {
 
 export function removerMesa(eventoId: string, mesaId: string) {
   registrar(eventoId);
-  atualizarEvento(eventoId, (d) => ({
-    ...d,
-    mesas: d.mesas.filter((m) => m.id !== mesaId),
-    reservas: d.reservas
-      .map((r) => ({ ...r, mesaIds: r.mesaIds.filter((x) => x !== mesaId) }))
-      .filter((r) => r.mesaIds.length > 0),
-  }));
+  atualizarEvento(eventoId, (d) =>
+    liberarSemReserva({
+      ...d,
+      mesas: d.mesas.filter((m) => m.id !== mesaId),
+      reservas: d.reservas
+        .map((r) => ({
+          ...r,
+          mesaIds: r.mesaIds.filter((x) => x !== mesaId),
+          cadeirasExtras: (r.cadeirasExtras ?? []).filter((e) => e.mesaId !== mesaId),
+        }))
+        .filter((r) => r.mesaIds.length > 0),
+    }),
+  );
 }
 
 const TAMANHO_ELEMENTO: Partial<Record<TipoElemento, { w: number; h: number }>> = {
@@ -615,12 +647,9 @@ export function removerElemento(eventoId: string, elId: string) {
 export function aplicarMapaPadrao(eventoId: string) {
   registrar(eventoId);
   const mapa = mapaPadrao();
-  atualizarEvento(eventoId, (d) => ({
-    ...d,
-    mesas: mapa.mesas,
-    elementos: mapa.elementos,
-    reservas: [],
-  }));
+  atualizarEvento(eventoId, (d) =>
+    liberarSemReserva({ ...d, mesas: mapa.mesas, elementos: mapa.elementos, reservas: [] }),
+  );
 }
 
 /** Dimensões, cores e modo de encaixe do salão. */
@@ -636,7 +665,7 @@ export function definirConfig(eventoId: string, parcial: ConfigSalaoParcial) {
 }
 
 export function definirRotas(eventoId: string, rotas: ConfigRotas) {
-  atualizarEvento(eventoId, (d) => ({...d, rotas}));
+  atualizarEvento(eventoId, (d) => ({ ...d, rotas }));
 }
 
 /** Aparência do ticket térmico (fonte, tamanhos, negrito, QR Code…). */
@@ -647,17 +676,42 @@ export function definirConfigTicket(eventoId: string, parcial: ConfigTicketParci
   }));
 }
 
-
 export function limparMapa(eventoId: string) {
   registrar(eventoId);
-  atualizarEvento(eventoId, (d) => ({ ...d, mesas: [], elementos: [], reservas: [] }));
+  atualizarEvento(eventoId, (d) =>
+    liberarSemReserva({ ...d, mesas: [], elementos: [], reservas: [] }),
+  );
 }
 
 // ---------- Reservas ----------
 
+/** Continua do maior número usado: cancelar uma reserva não repete códigos já impressos. */
+function proximoCodigo(reservas: Reserva[]) {
+  const maior = reservas.reduce((m, r) => Math.max(m, Number(/\d+$/.exec(r.codigo)?.[0] ?? 0)), 0);
+  return `CV-${String(maior + 1).padStart(3, "0")}`;
+}
+
+/** Devolve a "pendente" os apartamentos que ficaram marcados como alocados sem reserva. */
+function liberarSemReserva(d: DadosEvento): DadosEvento {
+  const comMesa = new Set(d.reservas.flatMap((r) => r.apartamentos));
+  return {
+    ...d,
+    apartamentos: d.apartamentos.map((a) =>
+      a.situacao === "alocado" && !comMesa.has(a.numero) ? { ...a, situacao: "pendente" } : a,
+    ),
+  };
+}
+
 export function criarReserva(
   eventoId: string,
-  input: { mesaIds: string[]; apartamentos: string[]; responsavel: string; pessoas: number; observacao?: string; cadeirasExtras?: CadeiraExtra[] },
+  input: {
+    mesaIds: string[];
+    apartamentos: string[];
+    responsavel: string;
+    pessoas: number;
+    observacao?: string;
+    cadeirasExtras?: CadeiraExtra[];
+  },
 ): Reserva | null {
   const dados = estado.eventos.find((d) => d.evento.id === eventoId);
   if (!dados) return null;
@@ -666,7 +720,7 @@ export function criarReserva(
 
   const reserva: Reserva = {
     id: id(),
-    codigo: `CV-${String(dados.reservas.length + 1).padStart(3, "0")}`,
+    codigo: proximoCodigo(dados.reservas),
     mesaIds: input.mesaIds,
     apartamentos: input.apartamentos,
     responsavel: input.responsavel,
@@ -687,28 +741,64 @@ export function criarReserva(
 }
 
 export function normalizarExtras(extras: CadeiraExtra[], apartamentos: string[], mesas: string[]) {
-  return extras.filter((e) => apartamentos.includes(e.apartamento) && mesas.includes(e.mesaId) && Number.isFinite(e.quantidade) && e.quantidade > 0)
+  return extras
+    .filter(
+      (e) =>
+        apartamentos.includes(e.apartamento) &&
+        mesas.includes(e.mesaId) &&
+        Number.isFinite(e.quantidade) &&
+        e.quantidade > 0,
+    )
     .map((e) => ({ ...e, quantidade: Math.min(30, Math.floor(e.quantidade)) }));
 }
 
-export function atualizarDetalhesReserva(eventoId: string, reservaId: string, observacao: string, extras: CadeiraExtra[]) {
-  atualizarEvento(eventoId, (d) => ({ ...d, reservas: d.reservas.map((r) => r.id === reservaId
-    ? { ...r, observacao: observacao.trim(), cadeirasExtras: normalizarExtras(extras, r.apartamentos, r.mesaIds) } : r) }));
+export function atualizarDetalhesReserva(
+  eventoId: string,
+  reservaId: string,
+  observacao: string,
+  extras: CadeiraExtra[],
+) {
+  atualizarEvento(eventoId, (d) => ({
+    ...d,
+    reservas: d.reservas.map((r) =>
+      r.id === reservaId
+        ? {
+            ...r,
+            observacao: observacao.trim(),
+            cadeirasExtras: normalizarExtras(extras, r.apartamentos, r.mesaIds),
+          }
+        : r,
+    ),
+  }));
 }
 
-export function moverGrupo(eventoId: string, itens: Array<{id: string; tipo: "mesa" | "elemento"; x: number; y: number}>, primeira: boolean) {
+export function moverGrupo(
+  eventoId: string,
+  itens: Array<{ id: string; tipo: "mesa" | "elemento"; x: number; y: number }>,
+  primeira: boolean,
+) {
   if (primeira) registrar(eventoId);
   const mesas = new Map(itens.filter((i) => i.tipo === "mesa").map((i) => [i.id, i]));
   const elementos = new Map(itens.filter((i) => i.tipo === "elemento").map((i) => [i.id, i]));
-  atualizarEvento(eventoId, (d) => ({ ...d,
-    mesas: d.mesas.map((m) => { const pos = mesas.get(m.id); return pos ? {...m, x:pos.x, y:pos.y} : m; }),
-    elementos: d.elementos.map((e) => { const pos = elementos.get(e.id); return pos && !e.travado ? {...e, x:pos.x, y:pos.y} : e; }),
+  atualizarEvento(eventoId, (d) => ({
+    ...d,
+    mesas: d.mesas.map((m) => {
+      const pos = mesas.get(m.id);
+      return pos ? { ...m, x: pos.x, y: pos.y } : m;
+    }),
+    elementos: d.elementos.map((e) => {
+      const pos = elementos.get(e.id);
+      return pos && !e.travado ? { ...e, x: pos.x, y: pos.y } : e;
+    }),
   }));
 }
 
 export function removerElementos(eventoId: string, ids: string[]) {
   registrar(eventoId);
-  atualizarEvento(eventoId, (d) => ({...d, elementos: d.elementos.filter((e) => !ids.includes(e.id))}));
+  atualizarEvento(eventoId, (d) => ({
+    ...d,
+    elementos: d.elementos.filter((e) => !ids.includes(e.id)),
+  }));
 }
 
 export function cancelarReserva(eventoId: string, reservaId: string) {
@@ -739,12 +829,13 @@ export function registrarImpressao(eventoId: string, reservaId: string) {
 
 export async function exportarBackup(): Promise<string> {
   const imagens = await listarImagens();
-  for (const d of estado.eventos) for (const el of d.elementos) {
-    if (el.imagemId) {
-      const valor = await obterImagem(el.imagemId);
-      if (valor) imagens[el.imagemId] = valor;
+  for (const d of estado.eventos)
+    for (const el of d.elementos) {
+      if (el.imagemId) {
+        const valor = await obterImagem(el.imagemId);
+        if (valor) imagens[el.imagemId] = valor;
+      }
     }
-  }
   return JSON.stringify(
     { eventos: estado.eventos, eventoAtivoId: estado.eventoAtivoId, imagens },
     null,
@@ -798,7 +889,10 @@ export function indicadores(d: DadosEvento | null) {
   const pendentes = d.apartamentos.filter(
     (a) => a.situacao === "pendente" || a.situacao === "conferir",
   );
-  const extras = d.reservas.reduce((s, r) => s + (r.cadeirasExtras ?? []).reduce((n, e) => n + e.quantidade, 0), 0);
+  const extras = d.reservas.reduce(
+    (s, r) => s + (r.cadeirasExtras ?? []).reduce((n, e) => n + e.quantidade, 0),
+    0,
+  );
   const capacidadeReservada = d.mesas
     .filter((m) => reservadas.has(m.id))
     .reduce((s, m) => s + m.cadeiras, 0);
@@ -819,32 +913,71 @@ export function indicadores(d: DadosEvento | null) {
   };
 }
 
-export function statusMesa(d: DadosEvento, mesa: Mesa): "disponivel" | "reservada" | "indisponivel" | "atencao" {
-  const reservas = d.reservas.filter((r) => r.mesaIds.includes(mesa.id));
-  if (reservas.length > 1) return "atencao";
-  if (reservas.length === 1) {
-    const cap = reservas[0]!.mesaIds
-      .map((mid) => d.mesas.find((m) => m.id === mid)?.cadeiras ?? 0)
-      .reduce((a, b) => a + b, 0);
-    const extras = (reservas[0]!.cadeirasExtras ?? []).reduce((s, e) => s + e.quantidade, 0);
-    return reservas[0]!.pessoas > cap + extras ? "atencao" : "reservada";
+export type StatusMesa = "disponivel" | "reservada" | "indisponivel" | "atencao";
+
+/** Situação e cadeiras extras de todas as mesas, em uma única passada pelas reservas. */
+export function situacaoDasMesas(d: Pick<DadosEvento, "mesas" | "reservas">) {
+  const cadeiras = new Map(d.mesas.map((m) => [m.id, m.cadeiras]));
+  const situacao = new Map<string, { status: StatusMesa; extras: number }>();
+  for (const m of d.mesas)
+    situacao.set(m.id, { status: m.bloqueada ? "indisponivel" : "disponivel", extras: 0 });
+  const ocupadas = new Set<string>();
+  for (const r of d.reservas) {
+    const extras = r.cadeirasExtras ?? [];
+    const lugares =
+      r.mesaIds.reduce((s, id) => s + (cadeiras.get(id) ?? 0), 0) +
+      extras.reduce((s, e) => s + e.quantidade, 0);
+    for (const id of r.mesaIds) {
+      const mesa = situacao.get(id);
+      if (!mesa) continue;
+      mesa.status = ocupadas.has(id) || r.pessoas > lugares ? "atencao" : "reservada";
+      ocupadas.add(id);
+    }
+    for (const e of extras) {
+      const mesa = situacao.get(e.mesaId);
+      if (mesa) mesa.extras += e.quantidade;
+    }
   }
-  if (mesa.bloqueada) return "indisponivel";
-  return "disponivel";
+  return situacao;
+}
+
+/** Quantas mesas há em cada situação. */
+export function contarMesas(situacao: ReturnType<typeof situacaoDasMesas>) {
+  const total = { disponivel: 0, reservada: 0, indisponivel: 0, atencao: 0 };
+  for (const { status } of situacao.values()) total[status]++;
+  return total;
 }
 
 configurarNuvem({
   receber: (eventos) => {
     pilhas.clear();
     let preferido = estado.eventoAtivoId;
-    if (!preferido) { try { preferido = localStorage.getItem('cenacon:evento-ativo'); } catch { /* Usa o primeiro evento disponível. */ } }
-    estado = { hidratado: true, eventos,
-      eventoAtivoId: eventos.some(d=>d.evento.id === preferido) ? preferido : eventos[0]?.evento.id ?? null,
-      ultimoTicketId: null };
+    if (!preferido) {
+      try {
+        preferido = localStorage.getItem("cenacon:evento-ativo");
+      } catch {
+        /* Usa o primeiro evento disponível. */
+      }
+    }
+    estado = {
+      hidratado: true,
+      eventos,
+      eventoAtivoId: eventos.some((d) => d.evento.id === preferido)
+        ? preferido
+        : (eventos[0]?.evento.id ?? null),
+      ultimoTicketId: null,
+    };
     notificar();
   },
-  limpar: () => { estado = { ...ESTADO_INICIAL }; pilhas.clear(); notificar(); },
-  local: () => { estado = { ...ESTADO_INICIAL }; hidratar(); },
+  limpar: () => {
+    estado = { ...ESTADO_INICIAL };
+    pilhas.clear();
+    notificar();
+  },
+  local: () => {
+    estado = { ...ESTADO_INICIAL };
+    hidratar();
+  },
   eventosLocais: () => ler().eventos,
   imagensLocais: listarImagens,
   limparImagens: limparCacheImagens,

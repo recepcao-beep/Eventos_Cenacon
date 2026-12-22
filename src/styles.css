@@ -18,7 +18,16 @@
  * 2. Register it in @theme inline as --color-<name>: var(--<name>)
  */
 
+@font-face {
+  font-family: "Marcellus";
+  src: url("/fonts/marcellus.woff2") format("woff2");
+  font-display: swap;
+  /* Sem os algarismos: nesta fonte o "1" se confunde com "I" em quartos e mesas. */
+  unicode-range: U+0020-002F, U+003A-024F, U+2000-206F;
+}
+
 @theme inline {
+  --font-titulo: "Marcellus", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -97,39 +106,40 @@
   --sidebar-ring: oklch(0.704 0.04 256.788);
 }
 
+/* Ceia do hotel: verde-pinheiro, linho e champanhe. O dourado marca o que está em uso agora. */
 .dark {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.208 0.042 265.755);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.279 0.041 260.031);
-  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.551 0.027 264.364);
+  --background: oklch(0.195 0.020 172.6);
+  --foreground: oklch(0.955 0.018 89.4);
+  --card: oklch(0.246 0.027 175.3);
+  --card-foreground: oklch(0.955 0.018 89.4);
+  --popover: oklch(0.269 0.030 174.4);
+  --popover-foreground: oklch(0.955 0.018 89.4);
+  --primary: oklch(0.841 0.098 86.4);
+  --primary-foreground: oklch(0.210 0.032 84.9);
+  --secondary: oklch(0.309 0.035 174.7);
+  --secondary-foreground: oklch(0.955 0.018 89.4);
+  --muted: oklch(0.295 0.033 173.3);
+  --muted-foreground: oklch(0.774 0.026 160.4);
+  --accent: oklch(0.352 0.040 175.4);
+  --accent-foreground: oklch(0.955 0.018 89.4);
+  --destructive: oklch(0.713 0.151 30.1);
+  --destructive-foreground: oklch(0.195 0.059 33.8);
+  --border: oklch(0.905 0.040 89.7 / 14%);
+  --input: oklch(0.905 0.040 89.7 / 24%);
+  --ring: oklch(0.841 0.098 86.4);
+  --chart-1: oklch(0.841 0.098 86.4);
+  --chart-2: oklch(0.723 0.192 149.6);
+  --chart-3: oklch(0.705 0.187 47.6);
+  --chart-4: oklch(0.754 0.139 232.7);
+  --chart-5: oklch(0.713 0.151 30.1);
+  --sidebar: oklch(0.246 0.027 175.3);
+  --sidebar-foreground: oklch(0.955 0.018 89.4);
+  --sidebar-primary: oklch(0.841 0.098 86.4);
+  --sidebar-primary-foreground: oklch(0.210 0.032 84.9);
+  --sidebar-accent: oklch(0.352 0.040 175.4);
+  --sidebar-accent-foreground: oklch(0.955 0.018 89.4);
+  --sidebar-border: oklch(0.905 0.040 89.7 / 14%);
+  --sidebar-ring: oklch(0.841 0.098 86.4);
 }
 
 @layer base {
@@ -140,6 +150,48 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  select,
+  input[type="date"],
+  input[type="time"] {
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .painel {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xl);
+    background: var(--color-card);
+    padding: 1rem;
+  }
+
+  .titulo-pagina {
+    font-family: var(--font-titulo);
+    font-size: 1.75rem;
+    line-height: 1.15;
+  }
+
+  .titulo-secao {
+    font-family: var(--font-titulo);
+    font-size: 1.1875rem;
+    line-height: 1.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -162,6 +214,8 @@
 }
 
 @media print {
+  /* Sem transições: a impressão não pode sair com telas ainda se apagando. */
+  * { transition: none !important; animation: none !important; }
   html, body { background: #fff !important; }
   .relatorio-impressao, .relatorio-impressao * {
     visibility: visible;

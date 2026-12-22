@@ -1,37 +1,39 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { hidratar, salvarAgora, selecionarEvento, useEstado, useEventoAtivo } from "@/lib/store";
-import { BarraNuvem } from "./AcessoNuvem";
+import { AvisoConexao, SituacaoNuvem } from "./AcessoNuvem";
 import { aguardarSincronizacao, useNuvem } from "@/lib/nuvem";
 import { LayoutDashboard, Users, Map, Route as RouteIcon, Settings, Monitor } from "lucide-react";
 import { toast } from "sonner";
 
 const grupos = [
-  { to: "/painel", label: "Dashboard", icon: LayoutDashboard, paths: ["/painel"] },
+  { to: "/painel", label: "Início", icon: LayoutDashboard, paths: ["/painel"] },
   {
     to: "/hospedes",
     label: "Hóspedes",
     icon: Users,
     paths: ["/hospedes", "/importar", "/relatorio"],
   },
-  { to: "/mapa", label: "Mapa do salão", icon: Map, paths: ["/mapa", "/eventos"] },
-  { to: "/consulta", label: "Consultas e rotas", icon: RouteIcon, paths: ["/consulta", "/rotas"] },
+  { to: "/mapa", label: "Mapa", icon: Map, paths: ["/mapa", "/eventos"] },
+  { to: "/consulta", label: "Consultas", icon: RouteIcon, paths: ["/consulta", "/rotas"] },
 ] as const;
 const secoes = {
-  hospedes: [
+  "/painel": [],
+  "/hospedes": [
     { to: "/hospedes", label: "Lista de hóspedes" },
     { to: "/importar", label: "Importação" },
     { to: "/relatorio", label: "Relação da equipe" },
   ],
-  mapa: [
+  "/mapa": [
     { to: "/mapa", label: "Mapa e reservas" },
     { to: "/eventos", label: "Eventos e backups" },
   ],
-  consulta: [
+  "/consulta": [
     { to: "/consulta", label: "Consultar hóspedes" },
     { to: "/rotas", label: "Rotas das mesas" },
   ],
 } as const;
+
 export function Layout({ children }: { children: ReactNode }) {
   const nuvem = useNuvem(),
     estado = useEstado(),
@@ -39,14 +41,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const caminho = useRouterState({ select: (s) => s.location.pathname });
   const [abrindo, setAbrindo] = useState(false);
   const grupo = grupos.find((g) => (g.paths as readonly string[]).includes(caminho));
-  const abas =
-    grupo?.to === "/hospedes"
-      ? secoes.hospedes
-      : grupo?.to === "/mapa"
-        ? secoes.mapa
-        : grupo?.to === "/consulta"
-          ? secoes.consulta
-          : [];
+  const abas = grupo ? secoes[grupo.to] : [];
+  const menu = nuvem.papel === "equipe" ? [] : grupos;
   useEffect(() => {
     hidratar();
   }, []);
@@ -71,49 +67,45 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }
   return (
-    <div className="min-h-screen bg-background">
-      <BarraNuvem />
-      <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3 px-4 py-3">
-          <div className="mr-3 flex items-center gap-3">
-            <img
-              src="/icons/icon-192.png"
-              alt="Eventos Cenacon"
-              width={40}
-              height={40}
-              className="rounded-xl"
-            />
-            <div>
-              <p className="text-sm font-semibold">HOTEL VILLAGE INN</p>
-              <p className="text-xs text-muted-foreground">Reservas de mesas da Ceia</p>
-            </div>
-          </div>
-          <nav
-            aria-label="Navegação principal"
-            className="order-3 flex w-full flex-wrap gap-1 lg:order-none lg:w-auto"
-          >
-            {grupos
-              .filter((g) => nuvem.papel !== "equipe" || g.to === "/consulta")
-              .map((g) => (
-                <Link
-                  key={g.to}
-                  to={g.to}
-                  aria-current={grupo === g ? "page" : undefined}
-                  className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${grupo === g ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:bg-accent"}`}
-                >
-                  <g.icon className="h-4 w-4" />
-                  {g.label}
-                </Link>
-              ))}
+    <div className={`min-h-dvh bg-background ${menu.length ? "pb-20 lg:pb-0" : ""}`}>
+      <header className="sticky top-0 z-20 border-b bg-card print:hidden">
+        <div className="mx-auto flex h-14 max-w-[1680px] items-center gap-2 px-3 sm:px-4 lg:h-16 lg:gap-4">
+          <img
+            src="/icons/logo.webp"
+            alt=""
+            width={38}
+            height={38}
+            className="size-9 shrink-0 rounded-lg"
+          />
+          <p className="hidden font-titulo text-lg leading-none whitespace-nowrap sm:block">
+            Hotel Village Inn
+          </p>
+          <nav aria-label="Navegação principal" className="ml-2 hidden h-full gap-1 lg:flex">
+            {menu.map((g) => (
+              <Link
+                key={g.to}
+                to={g.to}
+                aria-current={grupo === g ? "page" : undefined}
+                className={`flex items-center gap-2 border-b-2 px-3 pt-0.5 text-sm transition-colors ${grupo === g ? "border-primary font-semibold text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+              >
+                <g.icon className="size-4" />
+                {g.label}
+              </Link>
+            ))}
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
             {estado.hidratado && estado.eventos.length > 0 ? (
               <select
                 aria-label="Evento ativo"
-                className="max-w-44 rounded-md border bg-background px-2 py-2 text-xs"
+                className="h-10 max-w-40 min-w-0 truncate rounded-lg border bg-background px-2 text-sm font-medium sm:max-w-56"
                 value={dados?.evento.id ?? ""}
                 onChange={(e) => selecionarEvento(e.target.value)}
               >
+                {dados ? null : (
+                  <option value="" disabled>
+                    Escolha o evento
+                  </option>
+                )}
                 {estado.eventos.map((d) => (
                   <option key={d.evento.id} value={d.evento.id}>
                     {d.evento.nome}
@@ -121,28 +113,31 @@ export function Layout({ children }: { children: ReactNode }) {
                 ))}
               </select>
             ) : null}
+            <SituacaoNuvem />
             {nuvem.papel !== "equipe" ? (
               <Link
                 to="/configuracoes"
-                aria-label="Configurações"
-                title="Configurações"
-                className="rounded-md p-2 text-muted-foreground hover:bg-accent"
+                aria-label="Configurações da etiqueta"
+                title="Configurações da etiqueta"
+                className={`grid size-10 shrink-0 place-items-center rounded-lg hover:bg-accent ${caminho === "/configuracoes" ? "text-primary" : "text-muted-foreground"}`}
               >
-                <Settings className="h-5 w-5" />
+                <Settings className="size-5" />
               </Link>
             ) : null}
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-[1600px] px-4 py-6">
+      <AvisoConexao />
+      <main className="mx-auto max-w-[1680px] px-3 py-3 sm:px-4 lg:py-4">
         {abas.length > 0 ? (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <nav aria-label="Seções" className="flex flex-wrap gap-2">
+          <div className="mb-3 flex items-center justify-between gap-3 lg:mb-4 print:hidden">
+            <nav aria-label="Seções" className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1">
               {abas.map((a) => (
                 <Link
                   key={a.to}
                   to={a.to}
-                  className={`rounded-md px-3 py-2 text-sm ${caminho === a.to ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
+                  aria-current={caminho === a.to ? "page" : undefined}
+                  className={`flex h-10 shrink-0 items-center rounded-lg px-3 text-sm whitespace-nowrap transition-colors ${caminho === a.to ? "bg-accent font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   {a.label}
                 </Link>
@@ -150,33 +145,63 @@ export function Layout({ children }: { children: ReactNode }) {
             </nav>
             {grupo?.to === "/mapa" ? (
               <button
+                type="button"
                 disabled={!dados || abrindo}
                 onClick={() => void abrirTV()}
-                className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+                className="flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm hover:bg-accent disabled:opacity-50"
               >
-                <Monitor className="h-4 w-4" />
-                {abrindo ? "Salvando e abrindo…" : "Abrir TV"}
+                <Monitor className="size-4" />
+                <span className="max-sm:sr-only">{abrindo ? "Abrindo…" : "Abrir TV"}</span>
               </button>
             ) : null}
           </div>
         ) : null}
         {children}
       </main>
+      {menu.length ? (
+        <nav
+          aria-label="Navegação principal"
+          className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t bg-card pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden"
+        >
+          {menu.map((g) => (
+            <Link
+              key={g.to}
+              to={g.to}
+              aria-current={grupo === g ? "page" : undefined}
+              className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${grupo === g ? "font-semibold text-primary" : "text-muted-foreground"}`}
+            >
+              <g.icon className="size-5" />
+              {g.label}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
     </div>
   );
 }
+
+export function Carregando() {
+  return (
+    <Layout>
+      <p role="status" className="py-16 text-center text-muted-foreground">
+        Carregando o salão…
+      </p>
+    </Layout>
+  );
+}
+
 export function SemEvento() {
   return (
     <div className="rounded-xl border border-dashed p-10 text-center">
-      <p className="text-lg font-medium">Nenhuma ceia selecionada</p>
+      <p className="titulo-secao">Nenhum evento selecionado</p>
       <p className="mt-1 text-sm text-muted-foreground">
-        Crie ou selecione um evento em Mapa do salão.
+        Crie um evento ou escolha um dos que já existem para montar o salão.
       </p>
       <Link
         to="/eventos"
-        className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
+        className="mt-4 inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
       >
-        Gerenciar eventos
+        Ver eventos
       </Link>
     </div>
   );

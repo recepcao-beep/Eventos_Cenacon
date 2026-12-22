@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Trash2, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Layout, SemEvento } from "@/components/Layout";
+import { Carregando, Layout, SemEvento } from "@/components/Layout";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -19,11 +19,14 @@ import {
   atualizarApartamento,
   definirSituacao,
   removerApartamentos,
+  renomearApartamento,
   useEstado,
   useEventoAtivo,
 } from "@/lib/store";
 import { alternarSelecao, definirSelecao, useSelecao } from "@/lib/selecao";
 import { pessoasDoApto, type Apartamento, type SituacaoApto } from "@/lib/tipos";
+
+import { normalizar } from "@/lib/utils";
 
 export const Route = createFileRoute("/hospedes")({
   head: () => ({
@@ -96,19 +99,19 @@ function Hospedes() {
 
   const lista = useMemo(() => {
     if (!dados) return [];
-    const q = busca.trim().toLowerCase();
+    const q = normalizar(busca);
     return dados.apartamentos.filter((a) => {
       if (filtro !== "todos" && a.situacao !== filtro) return false;
       if (!q) return true;
       return (
         a.numero.includes(q) ||
-        (a.global ?? "").toLowerCase().includes(q) ||
-        a.hospedes.some((h) => h.nome.toLowerCase().includes(q))
+        normalizar(a.global ?? "").includes(q) ||
+        a.hospedes.some((h) => normalizar(h.nome).includes(q))
       );
     });
   }, [dados, busca, filtro]);
 
-  if (!estado.hidratado) return <Layout>Carregando…</Layout>;
+  if (!estado.hidratado) return <Carregando />;
   if (!dados)
     return (
       <Layout>
@@ -182,7 +185,7 @@ function Hospedes() {
       ? dados!.apartamentos.find((a) => a.numero === rascunho.original)
       : undefined;
     if (rascunho.original && rascunho.original !== numero) {
-      removerApartamentos(eventoId, [rascunho.original]);
+      renomearApartamento(eventoId, rascunho.original, numero);
     }
     const apto: Apartamento = {
       numero,
@@ -193,7 +196,7 @@ function Hospedes() {
       adultos,
       criancas,
     };
-    if (anterior && rascunho.original === numero) {
+    if (anterior) {
       atualizarApartamento(eventoId, numero, apto);
     } else {
       adicionarApartamento(eventoId, apto);
@@ -206,14 +209,14 @@ function Hospedes() {
   return (
     <Layout>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">Hóspedes</h1>
+        <h1 className="titulo-pagina">Hóspedes</h1>
         <Input
           placeholder="Buscar por apartamento, nome ou global"
           className="max-w-md"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
         />
-        <div className="flex flex-wrap gap-1">
+        <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1">
           {(["todos", "pendente", "alocado", "nao_participa", "conferir"] as const).map((f) => (
             <Button
               key={f}
@@ -237,7 +240,7 @@ function Hospedes() {
         </Button>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5">
         <label className="flex items-center gap-2 text-sm">
           <Checkbox
             checked={todosMarcados}
@@ -263,7 +266,7 @@ function Hospedes() {
       </div>
 
       {selecao.length ? (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-accent/40 p-3">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-primary/50 bg-accent px-4 py-3">
           <span className="text-sm">
             Família selecionada: <b>{selecao.join(", ")}</b> · {pessoasSelecionadas} pessoas
           </span>
@@ -286,7 +289,10 @@ function Hospedes() {
                 .join(", ")
             : null;
           return (
-            <div key={a.numero} className="rounded-lg border p-3">
+            <div
+              key={a.numero}
+              className="painel [contain-intrinsic-size:auto_170px] [content-visibility:auto]"
+            >
               <div className="flex items-start gap-3">
                 <Checkbox
                   checked={marcados.includes(a.numero)}
@@ -298,7 +304,7 @@ function Hospedes() {
                     <span className="text-lg font-semibold">Apto {a.numero}</span>
                     <Badge
                       variant={
-                        a.situacao === "alocado"
+                        a.situacao === "pendente"
                           ? "default"
                           : a.situacao === "conferir"
                             ? "destructive"
@@ -368,6 +374,7 @@ function Hospedes() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      aria-label={`Excluir o apartamento ${a.numero}`}
                       onClick={() => {
                         if (!window.confirm(`Excluir o apartamento ${a.numero}?`)) return;
                         removerApartamentos(eventoId, [a.numero]);

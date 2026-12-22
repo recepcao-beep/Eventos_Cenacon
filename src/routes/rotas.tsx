@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Layout, SemEvento } from "@/components/Layout";
+import { Carregando, Layout, SemEvento } from "@/components/Layout";
 import { MapaSalao } from "@/components/MapaSalao";
 import { CaminhoSalao } from "@/components/CaminhoSalao";
 import { Button } from "@/components/ui/button";
@@ -11,20 +11,26 @@ import { configSalao } from "@/lib/tipos";
 import { baixarGuia } from "@/lib/guia";
 import { montarNavegacao } from "@/lib/navegacao";
 import { toast } from "sonner";
-import { useNuvem } from '@/lib/nuvem';
+import { useNuvem } from "@/lib/nuvem";
 
-export const Route = createFileRoute("/rotas")({ component: Rotas,
-  validateSearch: (search: Record<string, unknown>): { mesa?: number } => Number.isFinite(Number(search['mesa'])) && Number(search['mesa']) > 0 ? { mesa: Number(search['mesa']) } : {},
+export const Route = createFileRoute("/rotas")({
+  component: Rotas,
+  validateSearch: (search: Record<string, unknown>): { mesa?: number } =>
+    Number.isFinite(Number(search["mesa"])) && Number(search["mesa"]) > 0
+      ? { mesa: Number(search["mesa"]) }
+      : {},
 });
 
 function Rotas() {
   const nuvem = useNuvem();
-  const consulta = nuvem.papel === 'equipe';
+  const consulta = nuvem.papel === "equipe";
   const pesquisa = Route.useSearch();
   const estado = useEstado(),
     dados = useEventoAtivo();
   const [numero, setNumero] = useState(pesquisa.mesa ? String(pesquisa.mesa) : "");
-  useEffect(()=>{if(pesquisa.mesa) setNumero(String(pesquisa.mesa));},[pesquisa.mesa]);
+  useEffect(() => {
+    if (pesquisa.mesa) setNumero(String(pesquisa.mesa));
+  }, [pesquisa.mesa]);
   const [marcando, setMarcando] = useState(false);
   const [ajustes, setAjustes] = useState(false);
   const [baixando, setBaixando] = useState(false);
@@ -44,7 +50,7 @@ function Rotas() {
     document.body.append(host);
     return montarNavegacao(host, svg, rota, () => setGuiando(false));
   }, [guiando, calculo, dados, numero]);
-  if (!estado.hidratado) return <Layout>Carregando…</Layout>;
+  if (!estado.hidratado) return <Carregando />;
   if (!dados || !calculo)
     return (
       <Layout>
@@ -54,24 +60,43 @@ function Rotas() {
   const cfg = configSalao(dados.config);
   const mesa = dados.mesas.find((m) => String(m.numero) === String(Number(numero)));
   const rota = calculo.rotas.find((r) => r.mesaId === mesa?.id);
+  // Enquadra o trajeto inteiro, com folga para os rótulos da entrada e da mesa.
+  const foco =
+    rota?.pontos.length && mesa
+      ? (() => {
+          const xs = [...rota.pontos.map((p) => p.x), mesa.x, calculo.config.entrada.x];
+          const ys = [...rota.pontos.map((p) => p.y), mesa.y, calculo.config.entrada.y];
+          const x = Math.min(...xs) - 220;
+          const y = Math.min(...ys) - 220;
+          return {
+            x,
+            y,
+            w: Math.max(900, Math.max(...xs) + 220 - x),
+            h: Math.max(700, Math.max(...ys) + 220 - y),
+          };
+        })()
+      : null;
   const prontas = calculo.rotas.filter((r) => r.pontos.length > 0).length;
   return (
     <Layout>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Levar hóspedes à mesa</h1>
+          <h1 className="titulo-pagina">Levar hóspedes à mesa</h1>
           <p className="text-sm text-muted-foreground">
-            Partida: entrada do térreo junto à divisória, na região central indicada.
+            O caminho sai da entrada do térreo, junto à divisória central.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button disabled={!rota?.pontos.length} onClick={() => setGuiando(true)}>
             Iniciar navegação guiada
           </Button>
-          {!consulta ? <Button variant="outline" onClick={() => setAjustes(!ajustes)}>
-            Ajustar partida e mezanino
-          </Button> : null}
+          {!consulta ? (
+            <Button variant="outline" onClick={() => setAjustes(!ajustes)}>
+              Ajustar partida e mezanino
+            </Button>
+          ) : null}
           <Button
+            variant="outline"
             disabled={baixando || !dados.mesas.length}
             onClick={async () => {
               const svg = mapa.current?.querySelector("svg");
@@ -91,11 +116,12 @@ function Rotas() {
           </Button>
         </div>
       </div>
-      <div className="mb-4 grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[220px_1fr]">
+      <div className="mb-4 grid gap-3 painel sm:grid-cols-[220px_1fr]">
         <label className="space-y-1 text-sm font-medium">
           Número da mesa
           <Input
             aria-label="Número da mesa"
+            className="h-12 text-lg md:text-lg"
             inputMode="numeric"
             type="number"
             min={1}
@@ -116,7 +142,7 @@ function Rotas() {
           ) : (
             <>
               <p className="font-semibold">
-                Mesa {mesa.numero} · {rota?.andar === 1 ? "Mezanino" : "Térreo"}
+                Mesa {mesa.numero}, {rota?.andar === 1 ? "no mezanino" : "no térreo"}
               </p>
               <p className="text-sm">
                 {rota?.escada
@@ -128,7 +154,7 @@ function Rotas() {
         </div>
       </div>
       {ajustes && !consulta ? (
-        <section className="mb-4 space-y-3 rounded-xl border p-4">
+        <section className="painel mb-4 space-y-3">
           <p className="text-sm">
             O ponto azul é a partida junto à divisória, no centro indicado. A ala esquerda do
             desenho é o andar superior; as escadas cadastradas no editor fazem a ligação entre os
@@ -194,7 +220,8 @@ function Rotas() {
         <MapaSalao
           dados={dados}
           modo="operacao"
-          className="h-[65vh] min-h-[380px]"
+          className="h-[55dvh] min-h-80 lg:h-[62dvh]"
+          foco={foco}
           onClickMesa={(m) => setNumero(String(m.numero))}
           onMarcarPonto={
             marcando && !consulta

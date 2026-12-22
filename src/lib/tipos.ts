@@ -219,7 +219,7 @@ export const CORES_STATUS = {
   disponivel: "#22c55e",
   reservada: "#dc2626",
   indisponivel: "#6b7280",
-  atencao: "#dc2626",
+  atencao: "#f97316",
 } as const;
 
 /** Paleta e traços de cada tema visual. */
@@ -252,7 +252,7 @@ export const TEMAS: Record<TemaMapa, PaletaTema> = {
       disponivel: "#14532d",
       reservada: "#dc2626",
       indisponivel: "#8a8477",
-      atencao: "#b91c1c",
+      atencao: "#ea580c",
     },
     traco: "#8a6d3b",
     ouro: "#b08d4f",
@@ -276,13 +276,16 @@ export const CONFIG_PADRAO: ConfigSalao = {
 export function configSalao(parcial?: ConfigSalaoParcial | undefined): ConfigSalao {
   const tema: TemaMapa = parcial?.tema ?? CONFIG_PADRAO.tema;
   const base = TEMAS[tema];
+  const cores = { ...base.cores, ...(parcial?.cores ?? {}), reservada: CORES_STATUS.reservada };
+  // Salões salvos antes tinham "atenção" no mesmo vermelho de "reservada": não dava para distinguir.
+  if (["#dc2626", "#b91c1c"].includes(cores.atencao.toLowerCase())) cores.atencao = base.cores.atencao;
   return {
     ...CONFIG_PADRAO,
     corFundo: base.corFundo,
     corGrade: base.corGrade,
     ...(parcial ?? {}),
     tema,
-    cores: { ...base.cores, ...(parcial?.cores ?? {}), reservada: CORES_STATUS.reservada },
+    cores,
   };
 
 }
@@ -293,3 +296,14 @@ export function preajusteTema(tema: TemaMapa): ConfigSalaoParcial {
   return { tema, corFundo: p.corFundo, corGrade: p.corGrade, cores: { ...p.cores } };
 }
 
+/** "2026-12-24" e "20:00" viram "24 de dezembro, 20h". */
+export function quando(e: Pick<Evento, "data" | "hora">): string {
+  const [ano, mes, dia] = e.data.split("-").map(Number);
+  if (!ano || !mes || !dia) return e.data;
+  const data = new Date(ano, mes - 1, dia).toLocaleDateString("pt-BR", {
+    day: "numeric",
+    month: "long",
+  });
+  const [h, m] = (e.hora ?? "").split(":");
+  return h ? `${data}, ${Number(h)}h${m && m !== "00" ? m : ""}` : data;
+}

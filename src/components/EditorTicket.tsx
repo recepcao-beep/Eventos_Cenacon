@@ -11,7 +11,7 @@ const ALINHAMENTOS: { id: ConfigTicket["alinhamentoCorpo"]; nome: string }[] = [
 
 function Linha({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
   return (
-    <label className="flex items-center justify-between gap-3 text-sm">
+    <label className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
       <span className="text-muted-foreground">{rotulo}</span>
       <span className="flex items-center gap-1">{children}</span>
     </label>
@@ -62,7 +62,7 @@ function Grupo<T extends string>({
   aoMudar: (v: T) => void;
 }) {
   return (
-    <span className="flex gap-1">
+    <span className="flex flex-wrap gap-1">
       {opcoes.map((o) => (
         <Button
           key={o.id}
@@ -87,7 +87,7 @@ export function EditorTicket({
   aoRestaurar: () => void;
 }) {
   return (
-    <div className="w-[340px] shrink-0 space-y-3 print:hidden">
+    <div className="w-full max-w-md space-y-3 print:hidden">
       <h3 className="text-sm font-semibold">Aparência do ticket</h3>
 
       <label className="block text-sm">

@@ -2,15 +2,11 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Layout } from "@/components/Layout";
 import { Input } from "@/components/ui/input";
+import { quando } from "@/lib/tipos";
+import { normalizar } from "@/lib/utils";
 import { selecionarEvento, useEstado, useEventoAtivo } from "@/lib/store";
 
 export const Route = createFileRoute("/consulta")({ component: Consulta });
-const normalizar = (valor: string) =>
-  valor
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
 function Consulta() {
   const estado = useEstado(),
     dados = useEventoAtivo(),
@@ -35,7 +31,7 @@ function Consulta() {
     <Layout>
       <div className="mx-auto max-w-3xl space-y-5">
         <div>
-          <h1 className="text-2xl font-semibold">Consultar reserva</h1>
+          <h1 className="titulo-pagina">Consultar reserva</h1>
           <p className="text-sm text-muted-foreground">
             Encontre a mesa do hóspede e abra o caminho desde a entrada.
           </p>
@@ -43,7 +39,7 @@ function Consulta() {
         <label className="block space-y-1 text-sm">
           Evento
           <select
-            className="block w-full rounded-md border bg-background p-3"
+            className="block h-12 w-full rounded-lg border bg-card px-3 text-base"
             value={estado.eventoAtivoId ?? ""}
             onChange={(e) => selecionarEvento(e.target.value)}
           >
@@ -52,7 +48,7 @@ function Consulta() {
             </option>
             {estado.eventos.map((d) => (
               <option key={d.evento.id} value={d.evento.id}>
-                {d.evento.nome} · {d.evento.data}
+                {d.evento.nome}, {quando(d.evento)}
               </option>
             ))}
           </select>
@@ -60,6 +56,9 @@ function Consulta() {
         <label className="block space-y-1 text-sm">
           Nome, quarto, mesa ou código do ticket
           <Input
+            className="h-12 bg-card text-base md:text-base"
+            type="search"
+            enterKeyHint="search"
             placeholder="Ex.: Maria, 204 ou CV-003"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
@@ -74,22 +73,26 @@ function Consulta() {
         ) : (
           <>
             <p role="status" className="text-sm text-muted-foreground">
-              {encontrados.length} reserva(s) encontrada(s)
+              {encontrados.length === 1
+                ? "1 reserva encontrada"
+                : `${encontrados.length} reservas encontradas`}
             </p>
             {encontrados.map((r) => (
-              <article key={r.id} className="space-y-3 rounded-xl border bg-card p-4">
+              <article key={r.id} className="painel space-y-3">
                 <div className="flex flex-wrap justify-between gap-2">
-                  <h2 className="text-lg font-semibold">{r.responsavel || "Reserva"}</h2>
+                  <h2 className="titulo-secao">{r.responsavel || "Reserva"}</h2>
                   <span className="text-sm text-muted-foreground">{r.codigo}</span>
                 </div>
                 <p>
-                  Quarto(s): <strong>{r.apartamentos.join(", ")}</strong> · {r.pessoas} pessoa(s)
+                  {r.apartamentos.length > 1 ? "Quartos" : "Quarto"}{" "}
+                  <strong>{r.apartamentos.join(", ")}</strong>, {r.pessoas}{" "}
+                  {r.pessoas === 1 ? "pessoa" : "pessoas"}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {dados.apartamentos
                     .filter((a) => r.apartamentos.includes(a.numero))
                     .flatMap((a) => a.hospedes.map((h) => h.nome))
-                    .join(" · ")}
+                    .join(", ")}
                 </p>
                 {r.observacao ? (
                   <p className="rounded-md bg-muted p-3 text-sm">
@@ -112,7 +115,7 @@ function Consulta() {
                         search={{ mesa: mesa.numero }}
                         className="rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground"
                       >
-                        Mesa {mesa.numero} · Traçar rota
+                        Levar até a mesa {mesa.numero}
                       </Link>
                     ) : null;
                   })}

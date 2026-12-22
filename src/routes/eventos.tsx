@@ -19,6 +19,8 @@ import {
 } from "@/lib/store";
 import { toast } from "sonner";
 
+import { quando } from "@/lib/tipos";
+
 export const Route = createFileRoute("/eventos")({
   head: () => ({
     meta: [
@@ -46,14 +48,14 @@ function Inicio() {
   const [hora, setHora] = useState("20:00");
   const [salao, setSalao] = useState("Salão Principal");
   const [usarMapaPadrao, setUsarMapaPadrao] = useState(true);
-  const [comExemplo, setComExemplo] = useState(true);
+  const [comExemplo, setComExemplo] = useState(false);
 
   return (
     <Layout>
-      <div className="grid gap-6 lg:grid-cols-[420px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
         <Card>
           <CardHeader>
-            <CardTitle>Nova ceia</CardTitle>
+            <CardTitle>Novo evento</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
@@ -115,11 +117,11 @@ function Inicio() {
                   usarMapaPadrao,
                   comExemplo,
                 });
-                toast.success("Ceia criada");
+                toast.success("Evento criado");
                 void navigate({ to: "/mapa" });
               }}
             >
-              Criar ceia
+              Criar evento
             </Button>
           </CardContent>
         </Card>
@@ -127,37 +129,36 @@ function Inicio() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Ceias cadastradas</CardTitle>
+              <CardTitle>Eventos cadastrados</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               {!estado.hidratado ? (
                 <p className="text-sm text-muted-foreground">Carregando…</p>
               ) : estado.eventos.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Nenhuma ceia cadastrada ainda. Crie a primeira ao lado.
+                  Nenhum evento ainda. Crie o primeiro no formulário “Novo evento”.
                 </p>
               ) : (
                 estado.eventos.map((d) => (
                   <div
                     key={d.evento.id}
-                    className="flex flex-wrap items-center gap-3 rounded-lg border p-3"
+                    className="flex flex-wrap items-center gap-3 rounded-xl border p-3"
                   >
-                    <div className="min-w-56">
+                    <div className="min-w-0 basis-56 grow">
                       <div className="flex flex-wrap items-center gap-1 font-medium">
                         {d.evento.nome}{" "}
                         {estado.eventoAtivoId === d.evento.id ? (
-                          <Badge className="ml-1">Ativa</Badge>
+                          <Badge className="ml-1">Aberto agora</Badge>
                         ) : null}
                         {d.evento.encerrado ? (
                           <Badge variant="outline" className="ml-1">
-                            Encerrada
+                            Encerrado
                           </Badge>
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {d.evento.data} às {d.evento.hora} · {d.evento.salao} ·{" "}
-                        {d.apartamentos.length} aptos · {d.mesas.length} mesas · {d.reservas.length}{" "}
-                        reservas
+                        {quando(d.evento)}, {d.evento.salao}. {d.apartamentos.length} aptos,{" "}
+                        {d.mesas.length} mesas, {d.reservas.length} reservas
                       </p>
                     </div>
                     <div className="ml-auto flex flex-wrap gap-2">
@@ -188,7 +189,7 @@ function Inicio() {
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          if (confirm("Excluir esta ceia e todas as suas reservas?"))
+                          if (confirm("Excluir este evento e todas as suas reservas?"))
                             excluirEvento(d.evento.id);
                         }}
                       >
@@ -220,7 +221,7 @@ function Inicio() {
               >
                 Salvar cópia
               </Button>
-              <label className="inline-flex cursor-pointer items-center rounded-md border px-4 py-2 text-sm hover:bg-accent">
+              <label className="inline-flex h-10 cursor-pointer items-center rounded-lg border px-4 text-sm hover:bg-accent">
                 Restaurar cópia
                 <input
                   type="file"

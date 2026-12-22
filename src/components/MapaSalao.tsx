@@ -4,14 +4,16 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
-  useRef,
   useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
   useState,
 } from "react";
+import { Minus, Plus } from "lucide-react";
 import type { CoresMesa, DadosEvento, Elemento, Mesa, PaletaTema } from "@/lib/tipos";
 import { CORES_STATUS, TEMAS, configSalao } from "@/lib/tipos";
-import { salvarAgora, statusMesa } from "@/lib/store";
+import { salvarAgora, situacaoDasMesas } from "@/lib/store";
 import { useImagem } from "@/lib/imagens";
 import { COR_EM_RESERVA } from "@/lib/emReserva";
 import { cn } from "@/lib/utils";
@@ -21,18 +23,17 @@ const usePaleta = () => useContext(PaletaCtx);
 
 export const SERIFA = "Georgia, 'Times New Roman', serif";
 
-
 export const LARGURA = 5000;
 export const ALTURA = 2600;
 
 export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 2.5;
 
-type ItemArrasto = {tipo: "mesa" | "elemento"; id: string; x: number; y: number};
+type ItemArrasto = { tipo: "mesa" | "elemento"; id: string; x: number; y: number };
 
 interface Props {
   sobreposicao?: React.ReactNode;
-  onMarcarPonto?: ((p: {x:number;y:number}) => void) | undefined;
+  onMarcarPonto?: ((p: { x: number; y: number }) => void) | undefined;
   dados: DadosEvento;
   modo: "operacao" | "editor" | "tv";
   selecionadas?: string[];
@@ -45,6 +46,8 @@ interface Props {
   snap?: boolean;
   gradeVisivel?: boolean;
   onClickMesa?: (mesa: Mesa) => void;
+  /** Região a enquadrar; ao mudar, o mapa vai até ela. */
+  foco?: { x: number; y: number; w: number; h: number } | null;
   className?: string;
 }
 
@@ -73,15 +76,35 @@ export function dimensoesMesa(mesa: Mesa) {
   return { raio, w, h };
 }
 
+/** Abaixo deste diâmetro na tela, um toque aproxima o mapa em vez de escolher a mesa errada. */
+const TOQUE_MINIMO = 16;
+const limitarZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+const SEM_ITENS: string[] = [];
+
+type Arrasto =
+  | { tipo: "panorama"; x: number; y: number; ox: number; oy: number; mudou: boolean }
+  | {
+      tipo: "grupo";
+      itens: ItemArrasto[];
+      x: number;
+      y: number;
+      clientX: number;
+      clientY: number;
+      ax: number;
+      ay: number;
+      mudou: boolean;
+    }
+  | { tipo: "selecao"; x: number; y: number; mesas: string[]; elementos: string[] }
+  | { tipo: "pinca"; dist: number; zoom: number; mx: number; my: number };
 
 export function MapaSalao({
   sobreposicao,
   onMarcarPonto,
   dados,
   modo,
-  selecionadas = [],
-  destacadas = [],
-  elementosSelecionados = [],
+  selecionadas = SEM_ITENS,
+  destacadas = SEM_ITENS,
+  elementosSelecionados = SEM_ITENS,
   ferramenta = "selecionar",
   onSelecaoEditor,
   onMoverGrupo,
@@ -89,6 +112,7 @@ export function MapaSalao({
   snap = true,
   gradeVisivel = true,
   onClickMesa,
+  foco = null,
   className,
 }: Props) {
   const cfg = configSalao(dados.config);
@@ -96,9 +120,7 @@ export function MapaSalao({
   const classico = cfg.tema === "classico";
   const largura = cfg.largura;
   const altura = cfg.altura;
-  const mg = classico
-    ? { s: 240, t: 560, b: 520 }
-    : { s: 0, t: 0, b: 0 };
+  const mg = classico ? { s: 240, t: 560, b: 520 } : { s: 0, t: 0, b: 0 };
   const totalW = largura + mg.s * 2;
   const totalH = altura + mg.t + mg.b;
   const minX = -mg.s;
@@ -107,55 +129,143 @@ export function MapaSalao({
   dimsRef.current = { largura: totalW, altura: totalH, minX, minY };
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState(0.25);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const arrasto = useRef<
-    | { tipo: "panorama"; x: number; y: number; ox: number; oy: number }
-    | { tipo: "grupo"; itens: ItemArrasto[]; x: number; y: number; clientX: number; clientY: number; ax: number; ay: number; mudou: boolean }
-    | { tipo: "selecao"; x: number; y: number; mesas: string[]; elementos: string[] }
-    | null
-  >(null);
-  const [caixa, setCaixa] = useState<{x:number;y:number;w:number;h:number} | null>(null);
-  const estadoRef = useRef({ zoom, offset });
-  estadoRef.current = { zoom, offset };
+  const camadaRef = useRef<HTMLDivElement>(null);
+  const rotuloZoom = useRef<HTMLSpanElement>(null);
+  /*
+   * Zoom e posição ficam fora do estado do React: aproximar e arrastar só mudam
+   * o transform da camada, sem redesenhar mesas e elementos a cada quadro.
+   */
+  const vista = useRef({ zoom: 0.25, x: 0, y: 0 });
+  const mexeu = useRef(false);
+  const arrasto = useRef<Arrasto | null>(null);
+  const dedos = useRef(new Map<number, { x: number; y: number }>());
+  const tipoPonteiro = useRef("mouse");
+  const arrastou = useRef(false);
   const quadro = useRef<number | null>(null);
-  const ponteiro = useRef<{ x: number; y: number } | null>(null);
+  const descanso = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ultimaPos = useRef<{ x: number; y: number }>({ x: NaN, y: NaN });
+  const [caixa, setCaixa] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const brilho = "brilho-" + useId().replace(/[^a-zA-Z0-9]/g, "");
 
-  const ajustarTela = useCallback(() => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0 || rect.height === 0) return;
-    const margem = modo === "tv" ? 1 : 0.96;
-    const { largura: lw, altura: lh } = dimsRef.current;
-    const escala = Math.min(rect.width / lw, rect.height / lh) * margem;
-    setZoom(escala);
-    setOffset({
-      x: (rect.width - lw * escala) / 2,
-      y: (rect.height - lh * escala) / 2,
-    });
-  }, [modo]);
+  const definirVista = useCallback((zoom: number, x: number, y: number, suave = false) => {
+    vista.current = { zoom, x, y };
+    const camada = camadaRef.current;
+    if (!camada) return;
+    camada.style.transition = suave ? "transform .28s ease-out" : "none";
+    camada.style.willChange = "transform";
+    camada.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+    if (rotuloZoom.current) rotuloZoom.current.textContent = `${Math.round(zoom * 100)}%`;
+    // Ao parar, o navegador volta a desenhar o mapa com nitidez total.
+    clearTimeout(descanso.current);
+    descanso.current = setTimeout(() => {
+      camada.style.willChange = "auto";
+      camada.style.transition = "none";
+    }, 340);
+  }, []);
+  useEffect(() => () => clearTimeout(descanso.current), []);
+
+  /** Mostra uma região do mapa, centralizada. */
+  const enquadrar = useCallback(
+    (r: { x: number; y: number; w: number; h: number }, margem: number, suave: boolean) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return;
+      const d = dimsRef.current;
+      const z = Math.min(rect.width / r.w, rect.height / r.h) * margem;
+      const cx = r.x + r.w / 2 - d.minX;
+      const cy = r.y + r.h / 2 - d.minY;
+      definirVista(z, rect.width / 2 - cx * z, rect.height / 2 - cy * z, suave);
+    },
+    [definirVista],
+  );
+
+  const ajustarTela = useCallback(
+    (suave = false) => {
+      const d = dimsRef.current;
+      enquadrar(
+        { x: d.minX, y: d.minY, w: d.largura, h: d.altura },
+        modo === "tv" ? 1 : 0.97,
+        suave,
+      );
+    },
+    [enquadrar, modo],
+  );
+
+  const chaveFoco = foco ? [foco.x, foco.y, foco.w, foco.h].map(Math.round).join() : "";
+  const focoRef = useRef(foco);
+  focoRef.current = foco;
+
+  const vistaInicial = useCallback(
+    (suave = false) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0) return;
+      if (focoRef.current) {
+        enquadrar(focoRef.current, 0.9, suave);
+        return;
+      }
+      const d = dimsRef.current;
+      // Celular em pé: o salão inteiro ficaria pequeno demais para tocar nas mesas.
+      const alto = rect.height / d.altura;
+      if (modo === "operacao" && rect.width < 640 && alto > rect.width / d.largura) {
+        definirVista(alto, (rect.width - d.largura * alto) / 2, 0, suave);
+        return;
+      }
+      ajustarTela(suave);
+    },
+    [ajustarTela, definirVista, enquadrar, modo],
+  );
 
   useLayoutEffect(() => {
-    ajustarTela();
+    mexeu.current = false;
+    vistaInicial();
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => ajustarTela());
+    let anterior = { w: el.clientWidth, h: el.clientHeight };
+    const ro = new ResizeObserver(() => {
+      const atual = { w: el.clientWidth, h: el.clientHeight };
+      if (atual.w === anterior.w && atual.h === anterior.h) return;
+      if (mexeu.current) {
+        // Mantém no centro o que a pessoa estava vendo.
+        const v = vista.current;
+        definirVista(v.zoom, v.x + (atual.w - anterior.w) / 2, v.y + (atual.h - anterior.h) / 2);
+      } else vistaInicial();
+      anterior = atual;
+    });
     ro.observe(el);
     return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modo, totalW, totalH]);
+  }, [vistaInicial, definirVista, totalW, totalH]);
+
+  const primeiroFoco = useRef(true);
+  useEffect(() => {
+    if (primeiroFoco.current) {
+      primeiroFoco.current = false;
+      return;
+    }
+    mexeu.current = false;
+    vistaInicial(true);
+  }, [chaveFoco, vistaInicial]);
 
   const paraMapa = useCallback((clientX: number, clientY: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
-    const { zoom: z, offset: o } = estadoRef.current;
+    const v = vista.current;
     const d = dimsRef.current;
     return {
-      x: (clientX - rect.left - o.x) / z + d.minX,
-      y: (clientY - rect.top - o.y) / z + d.minY,
+      x: (clientX - rect.left - v.x) / v.zoom + d.minX,
+      y: (clientY - rect.top - v.y) / v.zoom + d.minY,
     };
   }, []);
 
+  /** Aproxima mantendo parado o ponto (px, py) da tela. */
+  const zoomEm = useCallback(
+    (proximo: number, px: number, py: number, suave = false) => {
+      const v = vista.current;
+      const z = limitarZoom(proximo);
+      const k = z / v.zoom;
+      mexeu.current = true;
+      definirVista(z, px - (px - v.x) * k, py - (py - v.y) * k, suave);
+    },
+    [definirVista],
+  );
 
   useEffect(() => {
     if (modo === "tv") return;
@@ -165,36 +275,34 @@ export function MapaSalao({
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
-      const { zoom: z, offset: o } = estadoRef.current;
-      const proximo = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * Math.exp(-dy * 0.0018)));
-      const k = proximo / z;
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      setOffset({ x: px - (px - o.x) * k, y: py - (py - o.y) * k });
-      setZoom(proximo);
+      zoomEm(
+        vista.current.zoom * Math.exp(-dy * 0.0018),
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+      );
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [modo]);
+  }, [modo, zoomEm]);
 
   function zoomNoCentro(fator: number) {
-    const rect = containerRef.current?.getBoundingClientRect();
-    const { zoom: z, offset: o } = estadoRef.current;
-    const proximo = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * fator));
-    const k = proximo / z;
-    const px = (rect?.width ?? 0) / 2;
-    const py = (rect?.height ?? 0) / 2;
-    setOffset({ x: px - (px - o.x) * k, y: py - (py - o.y) * k });
-    setZoom(proximo);
+    const el = containerRef.current;
+    if (el) zoomEm(vista.current.zoom * fator, el.clientWidth / 2, el.clientHeight / 2, true);
   }
 
   const encaixar = (v: number) => encaixarNaGrade(v, grade, snap, cfg.snapModo);
 
-  function iniciarItem(e: React.PointerEvent<SVGGElement>, item: Mesa | Elemento, tipo: "mesa" | "elemento") {
-    e.stopPropagation();
-    if (modo !== "editor" || e.button !== 0) return;
+  function capturar(pointerId: number) {
+    try {
+      containerRef.current?.setPointerCapture(pointerId);
+    } catch {
+      /* O ponteiro já foi solto. */
+    }
+  }
+
+  function iniciarItem(e: React.PointerEvent, item: Mesa | Elemento, tipo: "mesa" | "elemento") {
     e.preventDefault();
-    containerRef.current?.focus({preventScroll:true});
+    containerRef.current?.focus({ preventScroll: true });
     const aditivo = e.shiftKey || e.ctrlKey || e.metaKey;
     const lista = tipo === "mesa" ? selecionadas : elementosSelecionados;
     const escolhido = lista.includes(item.id);
@@ -202,7 +310,8 @@ export function MapaSalao({
     let elementos = elementosSelecionados;
     if (aditivo) {
       const nova = escolhido ? lista.filter((id) => id !== item.id) : [...lista, item.id];
-      if (tipo === "mesa") mesas = nova; else elementos = nova;
+      if (tipo === "mesa") mesas = nova;
+      else elementos = nova;
     } else if (!escolhido) {
       mesas = tipo === "mesa" ? [item.id] : [];
       elementos = tipo === "elemento" ? [item.id] : [];
@@ -210,268 +319,447 @@ export function MapaSalao({
     onSelecaoEditor?.(mesas, elementos);
     if (aditivo || (tipo === "elemento" && (item as Elemento).travado)) return;
     const itens: ItemArrasto[] = [
-      ...dados.mesas.filter((m) => mesas.includes(m.id)).map((m) => ({tipo:"mesa" as const,id:m.id,x:m.x,y:m.y})),
-      ...dados.elementos.filter((el) => elementos.includes(el.id) && !el.travado).map((el) => ({tipo:"elemento" as const,id:el.id,x:el.x,y:el.y})),
+      ...dados.mesas
+        .filter((m) => mesas.includes(m.id))
+        .map((m) => ({ tipo: "mesa" as const, id: m.id, x: m.x, y: m.y })),
+      ...dados.elementos
+        .filter((el) => elementos.includes(el.id) && !el.travado)
+        .map((el) => ({ tipo: "elemento" as const, id: el.id, x: el.x, y: el.y })),
     ];
     if (!itens.length) return;
     const p = paraMapa(e.clientX, e.clientY);
-    arrasto.current = {tipo:"grupo", itens, x:p.x, y:p.y, clientX:e.clientX, clientY:e.clientY, ax:item.x, ay:item.y, mudou:false};
-    containerRef.current?.setPointerCapture(e.pointerId);
+    arrasto.current = {
+      tipo: "grupo",
+      itens,
+      x: p.x,
+      y: p.y,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      ax: item.x,
+      ay: item.y,
+      mudou: false,
+    };
+    capturar(e.pointerId);
   }
 
-  function onPointerDownFundo(e: React.PointerEvent) {
+  function iniciarPinca() {
+    const [a, b] = [...dedos.current.values()];
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!a || !b || !rect) return;
+    const v = vista.current;
+    const cx = (a.x + b.x) / 2 - rect.left;
+    const cy = (a.y + b.y) / 2 - rect.top;
+    arrastou.current = true;
+    mexeu.current = true;
+    setCaixa(null);
+    arrasto.current = {
+      tipo: "pinca",
+      dist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)),
+      zoom: v.zoom,
+      mx: (cx - v.x) / v.zoom,
+      my: (cy - v.y) / v.zoom,
+    };
+    for (const id of dedos.current.keys()) capturar(id);
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
     if (modo === "tv" || (e.button !== 0 && e.button !== 1)) return;
-    const alvo = e.target as HTMLElement;
-    if (!alvo?.dataset || alvo.dataset["fundo"] !== "1") return;
-    if (onMarcarPonto) { onMarcarPonto(paraMapa(e.clientX,e.clientY)); return; }
-    e.preventDefault();
-    containerRef.current?.focus({preventScroll:true});
-    if (modo === "editor" && ferramenta === "selecionar" && !e.altKey && e.button !== 1) {
+    const alvo = e.target as Element;
+    if (alvo.closest("[data-controles]")) return;
+    tipoPonteiro.current = e.pointerType;
+    if (e.isPrimary) {
+      dedos.current.clear();
+      arrastou.current = false;
+    }
+    dedos.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (dedos.current.size === 2) {
+      iniciarPinca();
+      return;
+    }
+    if (dedos.current.size > 2) return;
+    ultimaPos.current = { x: NaN, y: NaN };
+    if (modo === "editor" && ferramenta === "selecionar" && !e.altKey && e.button === 0) {
+      const mesaId = alvo.closest("[data-mesa-id]")?.getAttribute("data-mesa-id");
+      const elId = alvo.closest("[data-elemento-id]")?.getAttribute("data-elemento-id");
+      const mesa = mesaId && dados.mesas.find((m) => m.id === mesaId);
+      const elemento = elId && dados.elementos.find((x) => x.id === elId);
+      if (mesa) return iniciarItem(e, mesa, "mesa");
+      if (elemento) return iniciarItem(e, elemento, "elemento");
+      e.preventDefault();
+      containerRef.current?.focus({ preventScroll: true });
       const p = paraMapa(e.clientX, e.clientY);
       const aditivo = e.shiftKey || e.ctrlKey || e.metaKey;
       const mesas = aditivo ? selecionadas : [];
       const elementos = aditivo ? elementosSelecionados : [];
-      arrasto.current = {tipo:"selecao", x:p.x, y:p.y, mesas, elementos};
+      arrasto.current = { tipo: "selecao", x: p.x, y: p.y, mesas, elementos };
       onSelecaoEditor?.(mesas, elementos);
-      setCaixa({x:p.x,y:p.y,w:0,h:0});
-    } else {
-      arrasto.current = {tipo:"panorama", x:e.clientX, y:e.clientY, ox:offset.x, oy:offset.y};
+      setCaixa({ x: p.x, y: p.y, w: 0, h: 0 });
+      capturar(e.pointerId);
+      return;
     }
-    containerRef.current?.setPointerCapture(e.pointerId);
+    if (e.button === 1) e.preventDefault();
+    const v = vista.current;
+    // A captura só acontece quando o dedo anda; assim um toque parado ainda escolhe a mesa.
+    arrasto.current = {
+      tipo: "panorama",
+      x: e.clientX,
+      y: e.clientY,
+      ox: v.x,
+      oy: v.y,
+      mudou: false,
+    };
   }
 
-  function processarPonteiro(clientX: number, clientY: number) {
+  function processar(clientX: number, clientY: number, pointerId: number) {
     const a = arrasto.current;
     if (!a) return;
+    if (a.tipo === "pinca") {
+      const [p, q] = [...dedos.current.values()];
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!p || !q || !rect) return;
+      const z = limitarZoom((a.zoom * Math.hypot(p.x - q.x, p.y - q.y)) / a.dist);
+      definirVista(
+        z,
+        (p.x + q.x) / 2 - rect.left - a.mx * z,
+        (p.y + q.y) / 2 - rect.top - a.my * z,
+      );
+      return;
+    }
     if (a.tipo === "panorama") {
-      setOffset({x:a.ox + clientX-a.x, y:a.oy + clientY-a.y});
+      const dx = clientX - a.x;
+      const dy = clientY - a.y;
+      if (!a.mudou) {
+        if (Math.hypot(dx, dy) < (tipoPonteiro.current === "touch" ? 8 : 4)) return;
+        a.mudou = true;
+        arrastou.current = true;
+        mexeu.current = true;
+        capturar(pointerId);
+      }
+      definirVista(vista.current.zoom, a.ox + dx, a.oy + dy);
       return;
     }
     const p = paraMapa(clientX, clientY);
+    const zoom = vista.current.zoom;
     if (a.tipo === "selecao") {
-      const c = {x:Math.min(a.x,p.x),y:Math.min(a.y,p.y),w:Math.abs(p.x-a.x),h:Math.abs(p.y-a.y)};
+      const c = {
+        x: Math.min(a.x, p.x),
+        y: Math.min(a.y, p.y),
+        w: Math.abs(p.x - a.x),
+        h: Math.abs(p.y - a.y),
+      };
       setCaixa(c);
       if (c.w * zoom < 3 && c.h * zoom < 3) return;
-      const dentro = (i: {x:number;y:number}) => i.x>=c.x && i.x<=c.x+c.w && i.y>=c.y && i.y<=c.y+c.h;
-      onSelecaoEditor?.([...new Set([...a.mesas,...dados.mesas.filter(dentro).map((m) => m.id)])],
-        [...new Set([...a.elementos,...dados.elementos.filter(dentro).map((el) => el.id)])]);
+      const dentro = (i: { x: number; y: number }) =>
+        i.x >= c.x && i.x <= c.x + c.w && i.y >= c.y && i.y <= c.y + c.h;
+      onSelecaoEditor?.(
+        [...new Set([...a.mesas, ...dados.mesas.filter(dentro).map((m) => m.id)])],
+        [...new Set([...a.elementos, ...dados.elementos.filter(dentro).map((el) => el.id)])],
+      );
       return;
     }
-    if (!a.mudou && Math.hypot(clientX-a.clientX,clientY-a.clientY)<3) return;
+    if (!a.mudou && Math.hypot(clientX - a.clientX, clientY - a.clientY) < 3) return;
     // Um deslocamento comum preserva os espaçamentos, inclusive junto às bordas.
-    const dx = Math.min(largura-20-Math.max(...a.itens.map((i) => i.x)),
-      Math.max(20-Math.min(...a.itens.map((i) => i.x)), encaixar(a.ax+p.x-a.x)-a.ax));
-    const dy = Math.min(altura-20-Math.max(...a.itens.map((i) => i.y)),
-      Math.max(20-Math.min(...a.itens.map((i) => i.y)), encaixar(a.ay+p.y-a.y)-a.ay));
+    const xs = a.itens.map((i) => i.x);
+    const ys = a.itens.map((i) => i.y);
+    const dx = Math.min(
+      largura - 20 - Math.max(...xs),
+      Math.max(20 - Math.min(...xs), encaixar(a.ax + p.x - a.x) - a.ax),
+    );
+    const dy = Math.min(
+      altura - 20 - Math.max(...ys),
+      Math.max(20 - Math.min(...ys), encaixar(a.ay + p.y - a.y) - a.ay),
+    );
     if (dx === ultimaPos.current.x && dy === ultimaPos.current.y) return;
     if (!a.mudou && dx === 0 && dy === 0) return;
-    ultimaPos.current = {x:dx,y:dy};
-    onMoverGrupo?.(a.itens.map((i) => ({...i,x:i.x+dx,y:i.y+dy})), !a.mudou);
+    ultimaPos.current = { x: dx, y: dy };
+    onMoverGrupo?.(
+      a.itens.map((i) => ({ ...i, x: i.x + dx, y: i.y + dy })),
+      !a.mudou,
+    );
     a.mudou = true;
   }
+  const processarRef = useRef(processar);
+  processarRef.current = processar;
 
   function onPointerMove(e: React.PointerEvent) {
-    if (!arrasto.current) return;
-    ponteiro.current = {x:e.clientX,y:e.clientY};
+    if (!arrasto.current || !dedos.current.has(e.pointerId)) return;
+    dedos.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const { pointerId } = e;
     if (quadro.current !== null) return;
     quadro.current = requestAnimationFrame(() => {
       quadro.current = null;
-      if (ponteiro.current) processarPonteiro(ponteiro.current.x, ponteiro.current.y);
+      const p = dedos.current.get(pointerId);
+      if (p) processarRef.current(p.x, p.y, pointerId);
     });
   }
 
   function onPointerUp(e: React.PointerEvent) {
+    if (!dedos.current.has(e.pointerId)) return;
     if (quadro.current !== null) {
       cancelAnimationFrame(quadro.current);
       quadro.current = null;
     }
-    if (e.type !== "pointercancel") processarPonteiro(e.clientX,e.clientY);
+    const tipo = arrasto.current?.tipo;
+    if (e.type !== "pointercancel" && tipo && tipo !== "pinca")
+      processar(e.clientX, e.clientY, e.pointerId);
+    dedos.current.delete(e.pointerId);
+    const el = containerRef.current;
+    if (el?.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    const resto = [...dedos.current.values()][0];
+    if (tipo === "pinca" && resto) {
+      // Soltou um dedo: o outro continua arrastando o mapa, sem salto.
+      const v = vista.current;
+      arrasto.current = {
+        tipo: "panorama",
+        x: resto.x,
+        y: resto.y,
+        ox: v.x,
+        oy: v.y,
+        mudou: true,
+      };
+      return;
+    }
     arrasto.current = null;
-    ponteiro.current = null;
     setCaixa(null);
-    ultimaPos.current = {x:NaN,y:NaN};
-    salvarAgora();
-    if (containerRef.current?.hasPointerCapture(e.pointerId)) containerRef.current.releasePointerCapture(e.pointerId);
+    if (tipo === "grupo") salvarAgora();
   }
 
-  const podeArrastar = modo === "editor";
-  const mostrarGrade = modo === "editor" ? gradeVisivel : false;
+  function onClick(e: React.MouseEvent) {
+    if (modo === "tv" || arrastou.current) return;
+    const alvo = e.target as Element;
+    if (alvo.closest("[data-controles]")) return;
+    if (onMarcarPonto) {
+      onMarcarPonto(paraMapa(e.clientX, e.clientY));
+      return;
+    }
+    if (modo === "editor" || !onClickMesa) return;
+    const g = alvo.closest("[data-mesa-id]");
+    const mesa = g && dados.mesas.find((m) => m.id === g.getAttribute("data-mesa-id"));
+    if (!mesa) return;
+    const dim = dimensoesMesa(mesa);
+    const tamanho =
+      (mesa.forma === "redonda" ? dim.raio * 2 : Math.min(dim.w, dim.h)) * vista.current.zoom;
+    if (tipoPonteiro.current === "touch" && tamanho < TOQUE_MINIMO) {
+      const rect = containerRef.current!.getBoundingClientRect();
+      zoomEm(0.26, e.clientX - rect.left, e.clientY - rect.top, true);
+      return;
+    }
+    onClickMesa(mesa);
+  }
+
+  const mostrarGrade = modo === "editor" && gradeVisivel;
+  const situacao = useMemo(
+    () => situacaoDasMesas({ mesas: dados.mesas, reservas: dados.reservas }),
+    [dados.mesas, dados.reservas],
+  );
+  const setSelecionadas = useMemo(() => new Set(selecionadas), [selecionadas]);
+  const setDestacadas = useMemo(() => new Set(destacadas), [destacadas]);
 
   return (
     <PaletaCtx.Provider value={pal}>
-    <div
-      ref={containerRef}
-      tabIndex={modo === "editor" ? 0 : undefined}
-      aria-label="Mapa do salão"
-      className={cn("relative w-full overflow-hidden rounded-xl border select-none", className)}
-      style={{ touchAction: "none", backgroundColor: classico ? "#fbf7ec" : cfg.corFundo }}
-      onPointerDown={onPointerDownFundo}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-    >
       <div
+        ref={containerRef}
+        tabIndex={modo === "editor" ? 0 : undefined}
+        aria-label="Mapa do salão"
+        className={cn("relative w-full overflow-hidden rounded-xl border select-none", className)}
         style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: totalW,
-          height: totalH,
-          transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-          transformOrigin: "0 0",
+          touchAction: "none",
+          WebkitTouchCallout: "none",
+          backgroundColor: classico ? "#fbf7ec" : cfg.corFundo,
+          cursor: modo === "operacao" || ferramenta === "mover" ? "grab" : undefined,
         }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onClick={onClick}
       >
-        <svg
-          viewBox={`${minX} ${minY} ${totalW} ${totalH}`}
-          width={totalW}
-          height={totalH}
-          className="block"
+        <div
+          ref={camadaRef}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: totalW,
+            height: totalH,
+            transformOrigin: "0 0",
+          }}
         >
-
-          <defs>
-            <pattern
-              id={`grade-${grade}`}
-              width={grade}
-              height={grade}
-              patternUnits="userSpaceOnUse"
-            >
-
-              <path
-                d={`M ${grade} 0 H 0 V ${grade}`}
-                fill="none"
-                stroke={cfg.corGrade}
-                strokeWidth="1.5"
-              />
-            </pattern>
-            <pattern
-              id={`grade-forte-${grade}`}
-              width={grade * 5}
-              height={grade * 5}
-              patternUnits="userSpaceOnUse"
-            >
-              <rect width={grade * 5} height={grade * 5} fill={`url(#grade-${grade})`} />
-              <path
-                d={`M ${grade * 5} 0 H 0 V ${grade * 5}`}
-                fill="none"
-                stroke={cfg.corGrade}
-                strokeOpacity={0.9}
-                strokeWidth="3"
-              />
-            </pattern>
-          </defs>
-          {classico ? (
-            <rect
-              data-fundo="1"
-              x={minX}
-              y={minY}
-              width={totalW}
-              height={totalH}
-              fill="#fbf7ec"
-            />
-          ) : null}
-          <rect
-            data-fundo="1"
-            width={largura}
-            height={altura}
-            fill={cfg.corFundo}
-          />
-          {cfg.opacidadePlanta > 0 ? <svg data-planta="1" x={0} y={0} width={largura} height={altura} viewBox="31 166 1385 708" preserveAspectRatio="none" opacity={cfg.opacidadePlanta} pointerEvents="none">
-            <image href="/planta-salao.png" x={0} y={0} width={1448} height={1086} />
-          </svg> : null}
-          {mostrarGrade ? <rect width={largura} height={altura} fill={`url(#grade-forte-${grade})`} pointerEvents="none" /> : null}
-          <rect
-            data-fundo="1"
-            x={2}
-            y={2}
-            width={largura - 4}
-            height={altura - 4}
-            fill="none"
-            stroke={classico ? pal.ouro : "#2a2f36"}
-            strokeWidth={classico ? 10 : 4}
-          />
-          {classico ? (
-            <Ornamentos
-              largura={largura}
-              altura={altura}
-              mg={mg}
-              pal={pal}
-              titulo={dados.evento.salao || "SALÃO DE EVENTOS"}
-            />
-          ) : null}
-
-
-          {dados.elementos.map((el) => (
-            <g
-              key={el.id}
-              transform={`translate(${el.x} ${el.y}) rotate(${el.rot})`}
-              data-elemento-id={el.id}
-              onPointerDown={(e) => iniciarItem(e, el, "elemento")}
-              style={{ cursor: podeArrastar && !el.travado ? "move" : "default" }}
-            >
-              <GraficoElemento el={el} selecionado={elementosSelecionados.includes(el.id)} />
-            </g>
-          ))}
-
-          {dados.mesas.map((mesa) => {
-            const extras = modo === "editor" ? 0 : dados.reservas.reduce((s, r) =>
-              s + (r.cadeirasExtras ?? []).filter((e) => e.mesaId === mesa.id).reduce((n, e) => n + e.quantidade, 0), 0);
-            const status = statusMesa(dados, mesa);
-            const cor = modo !== "editor" && selecionadas.includes(mesa.id) && status === "disponivel"
-              ? COR_EM_RESERVA : cfg.cores[status];
-            return (
-              <g
-                key={mesa.id}
-                transform={`translate(${mesa.x} ${mesa.y}) rotate(${mesa.rot})`}
-                data-mesa-id={mesa.id}
-                onPointerDown={(e) => iniciarItem(e, mesa, "mesa")}
-                onClick={(e) => {
-                  if (modo === "tv") return;
-                  e.stopPropagation();
-                  if (!podeArrastar) onClickMesa?.(mesa);
-                }}
-                style={{ cursor: modo === "tv" ? "default" : "pointer" }}
+          <svg
+            viewBox={`${minX} ${minY} ${totalW} ${totalH}`}
+            width={totalW}
+            height={totalH}
+            className="block"
+          >
+            <defs>
+              <linearGradient id={brilho} x1="0" y1="0" x2="0.8" y2="1">
+                <stop offset="0" stopColor="#fff" stopOpacity=".28" />
+                <stop offset=".45" stopColor="#fff" stopOpacity=".03" />
+                <stop offset="1" stopColor="#000" stopOpacity=".18" />
+              </linearGradient>
+              <pattern
+                id={`grade-${grade}`}
+                width={grade}
+                height={grade}
+                patternUnits="userSpaceOnUse"
               >
-                <title>Mesa {mesa.numero} · {mesa.cadeiras + extras} cadeiras{extras ? ` (${extras} extras)` : ""}</title>
+                <path
+                  d={`M ${grade} 0 H 0 V ${grade}`}
+                  fill="none"
+                  stroke={cfg.corGrade}
+                  strokeWidth="1.5"
+                />
+              </pattern>
+              <pattern
+                id={`grade-forte-${grade}`}
+                width={grade * 5}
+                height={grade * 5}
+                patternUnits="userSpaceOnUse"
+              >
+                <rect width={grade * 5} height={grade * 5} fill={`url(#grade-${grade})`} />
+                <path
+                  d={`M ${grade * 5} 0 H 0 V ${grade * 5}`}
+                  fill="none"
+                  stroke={cfg.corGrade}
+                  strokeOpacity={0.9}
+                  strokeWidth="3"
+                />
+              </pattern>
+            </defs>
+            {classico ? (
+              <rect x={minX} y={minY} width={totalW} height={totalH} fill="#fbf7ec" />
+            ) : null}
+            <rect width={largura} height={altura} fill={cfg.corFundo} />
+            {cfg.opacidadePlanta > 0 ? (
+              <svg
+                data-planta="1"
+                x={0}
+                y={0}
+                width={largura}
+                height={altura}
+                viewBox="31 166 1385 708"
+                preserveAspectRatio="none"
+                opacity={cfg.opacidadePlanta}
+                pointerEvents="none"
+              >
+                <image href="/planta-salao.webp" x={0} y={0} width={1448} height={1086} />
+              </svg>
+            ) : null}
+            {mostrarGrade ? (
+              <rect
+                width={largura}
+                height={altura}
+                fill={`url(#grade-forte-${grade})`}
+                pointerEvents="none"
+              />
+            ) : null}
+            <rect
+              x={2}
+              y={2}
+              width={largura - 4}
+              height={altura - 4}
+              fill="none"
+              stroke={classico ? pal.ouro : "#2a2f36"}
+              strokeWidth={classico ? 10 : 4}
+            />
+            {classico ? (
+              <Ornamentos
+                largura={largura}
+                altura={altura}
+                mg={mg}
+                pal={pal}
+                titulo={dados.evento.salao || "SALÃO DE EVENTOS"}
+              />
+            ) : null}
+
+            {dados.elementos.map((el) => (
+              <g
+                key={el.id}
+                transform={`translate(${el.x} ${el.y}) rotate(${el.rot})`}
+                data-elemento-id={el.id}
+                style={modo === "editor" && !el.travado ? { cursor: "move" } : undefined}
+              >
+                <GraficoElemento el={el} selecionado={elementosSelecionados.includes(el.id)} />
+              </g>
+            ))}
+
+            {dados.mesas.map((mesa) => {
+              const info = situacao.get(mesa.id);
+              const real = info?.status ?? "disponivel";
+              // Falta de lugares é assunto da recepção; na TV a mesa está apenas reservada.
+              const status = modo === "tv" && real === "atencao" ? "reservada" : real;
+              const escolhida = setSelecionadas.has(mesa.id);
+              return (
                 <NoMesa
-                  mesa={extras ? {...mesa, w: dimensoesMesa(mesa).w, cadeiras: mesa.cadeiras + extras} : mesa}
-                  cor={cor}
-                  selecionada={selecionadas.includes(mesa.id)}
-                  destacada={destacadas.includes(mesa.id)}
+                  key={mesa.id}
+                  mesa={mesa}
+                  extras={modo === "editor" ? 0 : (info?.extras ?? 0)}
+                  cor={
+                    modo !== "editor" && escolhida && status === "disponivel"
+                      ? COR_EM_RESERVA
+                      : cfg.cores[status]
+                  }
+                  brilho={brilho}
+                  selecionada={escolhida}
+                  destacada={setDestacadas.has(mesa.id)}
                   tv={modo === "tv"}
                 />
-              </g>
-            );
-          })}
-          {caixa ? <rect x={caixa.x} y={caixa.y} width={caixa.w} height={caixa.h} fill="#facc1533" stroke="#facc15" strokeWidth={2 / zoom} pointerEvents="none" /> : null}
-          {sobreposicao}
-        </svg>
-      </div>
-
-      {modo !== "tv" ? (
-        <div className="absolute bottom-3 right-3 flex items-center gap-1 rounded-lg bg-background/90 p-1 shadow">
-          <span className="px-2 text-xs tabular-nums text-muted-foreground">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            className="h-8 w-8 rounded text-lg hover:bg-accent"
-            onClick={() => zoomNoCentro(1.25)}
-            aria-label="Aproximar"
-          >
-            +
-          </button>
-          <button
-            className="h-8 w-8 rounded text-lg hover:bg-accent"
-            onClick={() => zoomNoCentro(1 / 1.25)}
-            aria-label="Afastar"
-          >
-            −
-          </button>
-          <button className="h-8 rounded px-2 text-xs hover:bg-accent" onClick={ajustarTela}>
-            Ajustar à tela
-          </button>
+              );
+            })}
+            {caixa ? (
+              <rect
+                x={caixa.x}
+                y={caixa.y}
+                width={caixa.w}
+                height={caixa.h}
+                fill="#facc1533"
+                stroke="#facc15"
+                strokeWidth={2 / vista.current.zoom}
+                pointerEvents="none"
+              />
+            ) : null}
+            {sobreposicao}
+          </svg>
         </div>
-      ) : null}
-    </div>
+
+        {modo !== "tv" ? (
+          <div
+            data-controles
+            className="absolute right-2 bottom-2 flex cursor-default items-center gap-1 rounded-xl border bg-card p-1 shadow-lg sm:right-3 sm:bottom-3"
+          >
+            <span
+              ref={rotuloZoom}
+              className="hidden w-12 text-center text-xs text-muted-foreground tabular-nums sm:block"
+            />
+            <button
+              type="button"
+              className="grid size-10 place-items-center rounded-lg hover:bg-accent sm:size-9"
+              onClick={() => zoomNoCentro(1 / 1.35)}
+              aria-label="Afastar"
+            >
+              <Minus className="size-4" />
+            </button>
+            <button
+              type="button"
+              className="grid size-10 place-items-center rounded-lg hover:bg-accent sm:size-9"
+              onClick={() => zoomNoCentro(1.35)}
+              aria-label="Aproximar"
+            >
+              <Plus className="size-4" />
+            </button>
+            <button
+              type="button"
+              className="h-10 rounded-lg px-3 text-xs font-medium hover:bg-accent sm:h-9"
+              onClick={() => {
+                mexeu.current = false;
+                ajustarTela(true);
+              }}
+            >
+              Ver tudo
+            </button>
+          </div>
+        ) : null}
+      </div>
     </PaletaCtx.Provider>
   );
 }
@@ -587,12 +875,7 @@ function Ornamentos({
       i: (
         <g fill={pal.ouro}>
           <rect x={-10} y={-32} width={20} height={34} rx={10} />
-          <path
-            d="M -18 -6 a 18 18 0 0 0 36 0"
-            fill="none"
-            stroke={pal.ouro}
-            strokeWidth={5}
-          />
+          <path d="M -18 -6 a 18 18 0 0 0 36 0" fill="none" stroke={pal.ouro} strokeWidth={5} />
           <line x1={0} y1={12} x2={0} y2={28} stroke={pal.ouro} strokeWidth={5} />
         </g>
       ),
@@ -628,13 +911,7 @@ function Ornamentos({
         BOAS PESSOAS TORNAM GRANDES EVENTOS
       </text>
 
-      <text
-        x={40}
-        y={altura + mg.b - 110}
-        fontSize={56}
-        letterSpacing={16}
-        fill={pal.ouro}
-      >
+      <text x={40} y={altura + mg.b - 110} fontSize={56} letterSpacing={16} fill={pal.ouro}>
         ENCONTROS QUE INSPIRAM
       </text>
 
@@ -650,9 +927,7 @@ function Ornamentos({
       <g transform={`translate(${minXCanto(mg)} ${-mg.t + 60}) rotate(20)`}>
         <Folhagem cor={verde} />
       </g>
-      <g
-        transform={`translate(${largura + mg.s - 60} ${altura + mg.b - 80}) rotate(200)`}
-      >
+      <g transform={`translate(${largura + mg.s - 60} ${altura + mg.b - 80}) rotate(200)`}>
         <Folhagem cor={verde} />
       </g>
 
@@ -696,52 +971,76 @@ function minXCanto(mg: { s: number }) {
   return -mg.s + 60;
 }
 
-
-
-/** Assento e encosto em vista superior, um desenho por cadeira real. */
-function Cadeira({tamanho, cor}: {tamanho:number;cor:string}) {
-  return <g data-cadeira="1">
-    <rect x={-tamanho/2} y={-tamanho/2+2} width={tamanho} height={tamanho} rx={tamanho*0.22} fill="#000" opacity={0.3} />
-    <rect x={-tamanho/2} y={-tamanho/2} width={tamanho} height={tamanho} rx={tamanho*0.22} fill={cor} stroke="#ffffff" strokeOpacity={0.5} strokeWidth={1.3} />
-    <path d={`M ${-tamanho*.43} ${tamanho*.25} Q 0 ${tamanho*.57} ${tamanho*.43} ${tamanho*.25}`} stroke="#111827" strokeOpacity={0.65} strokeWidth={tamanho*.18} fill="none" strokeLinecap="round" />
-    <path d={`M ${-tamanho*.25} ${-tamanho*.3} H ${tamanho*.25}`} stroke="white" strokeOpacity={0.4} strokeWidth={1.2} />
-  </g>;
-}
-
-function CadeirasRedondas({raio,cadeiras,cor}: {raio:number;cadeiras:number;cor:string}) {
-  const n=Math.max(0,Math.round(cadeiras));
-  const dist=raio*1.4;
-  const tamanho=Math.max(4,Math.min(raio*.48,Math.PI*2*dist/Math.max(1,n)*.76));
-  return <g>{Array.from({length:n},(_,i) => <g key={i} transform={`rotate(${i*360/n}) translate(0 ${-dist}) rotate(180)`}><Cadeira tamanho={tamanho} cor={cor} /></g>)}</g>;
-}
-
-function CadeirasRetangulares({w,h,cadeiras,cor}: {w:number;h:number;cadeiras:number;cor:string}) {
-  const n=Math.max(0,Math.round(cadeiras));
-  const cima=Math.ceil(n/2), baixo=n-cima;
-  const t=Math.max(4,Math.min(h*.35,w/(Math.max(cima,baixo)+1)*.7));
-  const linha=(q:number,sinal:number) => Array.from({length:q},(_,i)=><g key={`${sinal}-${i}`} transform={`translate(${-w/2+w/(q+1)*(i+1)} ${sinal*(h/2+t*.75)}) rotate(${sinal<0?180:0})`}><Cadeira tamanho={t} cor={cor} /></g>);
-  return <g>{linha(cima,-1)}{linha(baixo,1)}</g>;
+/**
+ * Cadeiras em vista superior. Todos os assentos da mesa viram um único traçado
+ * (e os encostos, outro), para o mapa ter poucos nós mesmo com o salão cheio.
+ */
+function tracarCadeiras(mesa: Mesa, cadeiras: number) {
+  const dim = dimensoesMesa(mesa);
+  const n = Math.max(0, Math.round(cadeiras));
+  const lugares: Array<{ x: number; y: number; giro: number }> = [];
+  let t: number;
+  if (mesa.forma === "redonda") {
+    const dist = dim.raio * 1.4;
+    t = Math.max(4, Math.min(dim.raio * 0.48, ((Math.PI * 2 * dist) / Math.max(1, n)) * 0.76));
+    for (let i = 0; i < n; i++) {
+      const a = (i / Math.max(1, n)) * Math.PI * 2;
+      lugares.push({ x: Math.sin(a) * dist, y: -Math.cos(a) * dist, giro: a + Math.PI });
+    }
+  } else {
+    const cima = Math.ceil(n / 2);
+    const baixo = n - cima;
+    t = Math.max(4, Math.min(dim.h * 0.35, (dim.w / (Math.max(cima, baixo) + 1)) * 0.7));
+    for (const [q, sinal] of [
+      [cima, -1],
+      [baixo, 1],
+    ] as const)
+      for (let i = 0; i < q; i++)
+        lugares.push({
+          x: -dim.w / 2 + (dim.w / (q + 1)) * (i + 1),
+          y: sinal * (dim.h / 2 + t * 0.75),
+          giro: sinal < 0 ? Math.PI : 0,
+        });
+  }
+  const m = t * 0.36;
+  let assentos = "";
+  let encostos = "";
+  for (const l of lugares) {
+    const c = Math.cos(l.giro);
+    const s = Math.sin(l.giro);
+    const p = (x: number, y: number) =>
+      `${(l.x + x * c - y * s).toFixed(1)} ${(l.y + x * s + y * c).toFixed(1)}`;
+    assentos += `M${p(-m, -m)}L${p(m, -m)}L${p(m, m)}L${p(-m, m)}Z`;
+    encostos += `M${p(-t * 0.43, t * 0.25)}Q${p(0, t * 0.57)} ${p(t * 0.43, t * 0.25)}`;
+  }
+  return { assentos, encostos, t };
 }
 
 const NoMesa = memo(function NoMesa({
   mesa,
+  extras,
   cor,
+  brilho,
   selecionada,
   destacada,
   tv,
 }: {
   mesa: Mesa;
+  extras: number;
   cor: string;
+  brilho: string;
   selecionada: boolean;
   destacada: boolean;
   tv: boolean;
 }) {
   const pal = usePaleta();
-  const brilhoId = useId().replaceAll(":", "");
   const classico = pal === TEMAS.classico;
   const dim = dimensoesMesa(mesa);
+  const redonda = mesa.forma === "redonda";
+  const cadeiras = mesa.cadeiras + extras;
+  const { assentos, encostos, t } = tracarCadeiras(mesa, cadeiras);
   const traco = selecionada
-    ? "#fbbf24"
+    ? "#fff7d6"
     : destacada
       ? classico
         ? "#111827"
@@ -749,22 +1048,48 @@ const NoMesa = memo(function NoMesa({
       : classico
         ? pal.ouro
         : "#ffffff66";
-  const larguraTraco = selecionada || destacada ? 5 : 2;
-  const fonteBase = mesa.forma === "redonda" ? dim.raio * 0.78 : Math.min(dim.w, dim.h) * 0.6;
-  const fonte = Math.min(fonteBase, (mesa.forma === "redonda" ? dim.raio * 1.45 : dim.w * .8) / (String(mesa.numero).length * .65));
+  const larguraTraco = selecionada ? 9 : destacada ? 5 : 2;
+  const fonteBase = redonda ? dim.raio * 0.78 : Math.min(dim.w, dim.h) * 0.6;
+  const fonte = Math.min(
+    fonteBase,
+    (redonda ? dim.raio * 1.45 : dim.w * 0.8) / (String(mesa.numero).length * 0.65),
+  );
   const corCadeira = classico ? pal.ouro : cor;
   return (
-    <>
-      <defs><linearGradient id={brilhoId} x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stopColor="#fff" stopOpacity=".28"/><stop offset=".45" stopColor="#fff" stopOpacity=".03"/><stop offset="1" stopColor="#000" stopOpacity=".18"/></linearGradient></defs>
-      {mesa.forma === "redonda" ? (
+    <g
+      transform={`translate(${mesa.x} ${mesa.y}) rotate(${mesa.rot})`}
+      data-mesa-id={mesa.id}
+      style={tv ? undefined : { cursor: "pointer" }}
+    >
+      <title>{`Mesa ${mesa.numero}, ${cadeiras} cadeiras${extras ? ` (${extras} extras)` : ""}`}</title>
+      <path
+        d={assentos}
+        fill={corCadeira}
+        stroke={corCadeira}
+        strokeWidth={t * 0.28}
+        strokeLinejoin="round"
+      />
+      <path
+        d={encostos}
+        fill="none"
+        stroke="#0b1210"
+        strokeOpacity={0.6}
+        strokeWidth={t * 0.18}
+        strokeLinecap="round"
+      />
+      {redonda ? (
         <>
-          <CadeirasRedondas raio={dim.raio} cadeiras={mesa.cadeiras} cor={corCadeira} />
-          <circle cy={5} r={dim.raio+2} fill="#000" opacity={0.28} />
-          <circle data-tampo="1" r={dim.raio} fill={cor} stroke={traco} strokeWidth={larguraTraco} />
-          <circle r={dim.raio} fill={`url(#${brilhoId})`} pointerEvents="none" />
+          <circle cy={5} r={dim.raio + 2} fill="#000" opacity={0.28} />
+          <circle
+            data-tampo="1"
+            r={dim.raio}
+            fill={cor}
+            stroke={traco}
+            strokeWidth={larguraTraco}
+          />
           <circle
             r={dim.raio * 0.84}
-            fill="none"
+            fill={`url(#${brilho})`}
             stroke={classico ? pal.ouro : "#ffffff"}
             strokeOpacity={classico ? 0.5 : 0.28}
             strokeWidth={Math.max(1.5, dim.raio * 0.05)}
@@ -772,8 +1097,15 @@ const NoMesa = memo(function NoMesa({
         </>
       ) : (
         <>
-          <CadeirasRetangulares w={dim.w} h={dim.h} cadeiras={mesa.cadeiras} cor={corCadeira} />
-          <rect x={-dim.w / 2 - 2} y={-dim.h / 2 + 4} width={dim.w + 4} height={dim.h + 2} rx={14} fill="#000" opacity={0.28} />
+          <rect
+            x={-dim.w / 2 - 2}
+            y={-dim.h / 2 + 4}
+            width={dim.w + 4}
+            height={dim.h + 2}
+            rx={14}
+            fill="#000"
+            opacity={0.28}
+          />
           <rect
             data-tampo="1"
             x={-dim.w / 2}
@@ -785,8 +1117,17 @@ const NoMesa = memo(function NoMesa({
             stroke={traco}
             strokeWidth={larguraTraco}
           />
-          <rect x={-dim.w / 2} y={-dim.h / 2} width={dim.w} height={dim.h} rx={12} fill={`url(#${brilhoId})`} pointerEvents="none" />
-          <rect x={-dim.w / 2+7} y={-dim.h / 2+7} width={Math.max(1,dim.w-14)} height={Math.max(1,dim.h-14)} rx={8} fill="none" stroke="white" strokeOpacity={0.3} strokeWidth={1.5} />
+          <rect
+            x={-dim.w / 2 + 7}
+            y={-dim.h / 2 + 7}
+            width={Math.max(1, dim.w - 14)}
+            height={Math.max(1, dim.h - 14)}
+            rx={8}
+            fill={`url(#${brilho})`}
+            stroke="#fff"
+            strokeOpacity={0.3}
+            strokeWidth={1.5}
+          />
         </>
       )}
       <text
@@ -800,11 +1141,9 @@ const NoMesa = memo(function NoMesa({
       >
         {String(mesa.numero).padStart(2, "0")}
       </text>
-    </>
+    </g>
   );
-
 });
-
 
 /** Silhueta de pessoa (equipe de serviço) desenhada em linha branca. */
 function Pessoa({ x, s, braco }: { x: number; s: number; braco?: boolean }) {
@@ -888,33 +1227,13 @@ function Palco({ id, x, y, w, h }: { id: string; x: number; y: number; w: number
       {/* tablado com padrão em losangos */}
       <g clipPath={`url(#${clipe})`} stroke={TRACO} strokeOpacity={0.55} strokeWidth={1.6}>
         {Array.from({ length: Math.ceil((lw + lh) / passo) }).map((_, i) => (
-          <line
-            key={`a${i}`}
-            x1={px0 + i * passo}
-            y1={py0}
-            x2={px0 + i * passo - lh}
-            y2={py1}
-          />
+          <line key={`a${i}`} x1={px0 + i * passo} y1={py0} x2={px0 + i * passo - lh} y2={py1} />
         ))}
         {Array.from({ length: Math.ceil((lw + lh) / passo) }).map((_, i) => (
-          <line
-            key={`b${i}`}
-            x1={px0 - lh + i * passo}
-            y1={py0}
-            x2={px0 + i * passo}
-            y2={py1}
-          />
+          <line key={`b${i}`} x1={px0 - lh + i * passo} y1={py0} x2={px0 + i * passo} y2={py1} />
         ))}
       </g>
-      <rect
-        x={px0}
-        y={py0}
-        width={lw}
-        height={lh}
-        fill="none"
-        stroke={TRACO}
-        strokeWidth={2.5}
-      />
+      <rect x={px0} y={py0} width={lw} height={lh} fill="none" stroke={TRACO} strokeWidth={2.5} />
 
       {/* treliças: travessas superior/inferior e postes laterais */}
       {trelicaH(py0 - barra * 1.5)}
@@ -958,7 +1277,13 @@ function Palco({ id, x, y, w, h }: { id: string; x: number; y: number; w: number
   );
 }
 
-function GraficoElemento({ el, selecionado }: { el: Elemento; selecionado: boolean }) {
+const GraficoElemento = memo(function GraficoElemento({
+  el,
+  selecionado,
+}: {
+  el: Elemento;
+  selecionado: boolean;
+}) {
   const pal = usePaleta();
   const TRACO = pal.traco;
   const fonteImagem = useImagem(el.tipo === "imagem" ? el.imagemId : null);
@@ -1153,25 +1478,37 @@ function GraficoElemento({ el, selecionado }: { el: Elemento; selecionado: boole
       {contorno}
     </g>
   );
-}
+});
 
-export function Legenda({ className, cores }: { className?: string; cores?: CoresMesa }) {
+type Contagem = Partial<Record<"disponivel" | "reservada" | "indisponivel" | "atencao", number>>;
+
+/** Cores do mapa; com `contagem`, mostra também quantas mesas há em cada situação. */
+export function Legenda({
+  className,
+  cores,
+  contagem,
+}: {
+  className?: string;
+  cores?: CoresMesa;
+  contagem?: Contagem;
+}) {
   const p = cores ?? CORES_STATUS;
   const itens = [
-    { cor: p.disponivel, texto: "Disponível" },
-    { cor: p.reservada, texto: "Reservada" },
-    { cor: COR_EM_RESERVA, texto: "Em reserva" },
-    { cor: p.indisponivel, texto: "Indisponível" },
-    { cor: p.atencao, texto: "Atenção" },
-  ];
+    { cor: p.disponivel, texto: "Disponível", n: contagem?.disponivel },
+    { cor: COR_EM_RESERVA, texto: "Em reserva", n: undefined },
+    { cor: p.reservada, texto: "Reservada", n: contagem?.reservada },
+    { cor: p.indisponivel, texto: "Indisponível", n: contagem?.indisponivel },
+    { cor: p.atencao, texto: "Faltam lugares", n: contagem?.atencao },
+  ].filter((i) => !contagem || i.texto !== "Faltam lugares" || i.n);
   return (
-    <div className={cn("flex flex-wrap items-center gap-4", className)}>
+    <ul className={cn("flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm", className)}>
       {itens.map((i) => (
-        <span key={i.texto} className="flex items-center gap-2 text-sm">
-          <span className="h-4 w-4 rounded-full" style={{ backgroundColor: i.cor }} />
-          {i.texto}
-        </span>
+        <li key={i.texto} className="flex items-center gap-2">
+          <span className="size-3 rounded-full" style={{ backgroundColor: i.cor }} />
+          {i.n !== undefined ? <b className="tabular-nums">{i.n}</b> : null}
+          <span className="text-muted-foreground">{i.texto}</span>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

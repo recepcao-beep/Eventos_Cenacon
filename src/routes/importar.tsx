@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Layout, SemEvento } from "@/components/Layout";
+import { Carregando, Layout, SemEvento } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -47,7 +47,7 @@ function Importar() {
     if (r.apartamentos.length === 0) toast.error("Nenhum apartamento reconhecido no texto");
   }
 
-  if (!estado.hidratado) return <Layout>Carregando…</Layout>;
+  if (!estado.hidratado) return <Carregando />;
   if (!dados)
     return (
       <Layout>
@@ -59,7 +59,7 @@ function Importar() {
 
   return (
     <Layout>
-      <h1 className="mb-4 text-2xl font-semibold">Importação do HITS</h1>
+      <h1 className="mb-4 titulo-pagina">Importação do HITS</h1>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>

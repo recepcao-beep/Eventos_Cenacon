@@ -2,9 +2,12 @@ import { useSyncExternalStore } from "react";
 import type { Session } from "@supabase/supabase-js";
 import type { DadosEvento } from "./tipos";
 import { supabase } from "./supabase";
+import { toast } from "sonner";
 
 type Papel = "recepcao" | "equipe";
-type Status = "iniciando" | "local" | "login" | "carregando" | "pronto" | "salvando" | "erro";
+/** "reconectando": a internet caiu, mas os últimos dados recebidos continuam na tela. */
+type Status =
+  "iniciando" | "local" | "login" | "carregando" | "pronto" | "salvando" | "reconectando" | "erro";
 interface Nuvem {
   modo: "local" | "nuvem";
   status: Status;
@@ -60,14 +63,21 @@ export const useNuvem = () =>
     () => inicial,
   );
 export const modoNuvem = () => estado.modo === "nuvem";
+/** Mesmo aviso em qualquer tela, sem empilhar repetições. */
+export const AVISO_EDICAO = "edicao-indisponivel";
 export const podeEditar = () =>
   estado.modo === "local" ||
   (estado.papel === "recepcao" &&
     ["pronto", "salvando"].includes(estado.status) &&
     navigator.onLine);
 export function exigirEdicao() {
-  if (!podeEditar())
-    throw new Error("Edição indisponível. Confira sua conexão e o acesso da recepção.");
+  if (podeEditar()) return;
+  const mensagem =
+    estado.status === "reconectando" || !navigator.onLine
+      ? "Sem internet: a alteração não foi feita. Tente de novo quando a conexão voltar."
+      : "Edição indisponível. Confira sua conexão e o acesso da recepção.";
+  toast.error(mensagem, { id: AVISO_EDICAO });
+  throw new Error(mensagem);
 }
 let adaptador: Adaptador;
 export function configurarNuvem(valor: Adaptador) {
@@ -101,8 +111,36 @@ function mensagemErro(error: unknown) {
     e.message || "Não foi possível conectar ao Supabase. Verifique a internet e tente novamente."
   );
 }
+/** Queda de internet ou instabilidade do servidor: vale tentar de novo sozinho. */
+function passageiro(error: unknown) {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  const e = error as { message?: string; code?: string };
+  return (
+    !e.code &&
+    /fetch|network|load failed|time.?out|sem conexão|50[234]|gateway/i.test(e.message ?? "")
+  );
+}
+let tentarSozinho = false;
 function falhar(error: unknown) {
+  tentarSozinho = passageiro(error);
   atualizar({ status: "erro", mensagem: mensagemErro(error) });
+}
+const INTERVALO = 5000;
+/** O acesso muda raramente; não precisa ser conferido a cada consulta. */
+const VALIDADE_ACESSO = 60000;
+let acessoConferido = 0;
+
+/** Mantém os dados em dia e retoma sozinho o que uma queda de internet interrompeu. */
+function acompanhar() {
+  if (!modoNuvem() || !sessao || envio || document.visibilityState === "hidden") return;
+  if (!navigator.onLine) return;
+  if (pendente) {
+    // Reenviar é seguro: o banco reconhece a mesma operação e não grava duas vezes.
+    if (estado.status === "reconectando" && tentativa) void tentarNovamente().catch(() => {});
+    return;
+  }
+  if (["pronto", "reconectando"].includes(estado.status)) void consultar();
+  else if (estado.status === "erro" && tentarSozinho) void consultar(revisao < 0);
 }
 
 export function iniciarNuvem() {
@@ -133,16 +171,14 @@ export function iniciarNuvem() {
       if (data.session?.user.id !== sessao?.user.id || estado.status === "carregando")
         void assumirSessao(data.session);
     });
-  window.setInterval(() => {
-    if (modoNuvem() && sessao && !pendente && !envio && estado.status === "pronto")
-      void consultar();
-  }, 5000);
-  window.addEventListener("focus", () => {
-    if (modoNuvem() && sessao && estado.status === "pronto") void consultar();
-  });
+  window.setInterval(acompanhar, INTERVALO);
+  window.addEventListener("focus", acompanhar);
+  window.addEventListener("online", acompanhar);
+  document.addEventListener("visibilitychange", acompanhar);
+  window.addEventListener("pagehide", guardarRascunho);
   window.addEventListener("offline", () => {
-    if (modoNuvem() && sessao)
-      falhar(new Error("Sem conexão. As reservas não serão confirmadas até reconectar."));
+    if (modoNuvem() && sessao && !pendente && estado.status === "pronto")
+      atualizar({ status: "reconectando" });
   });
   window.addEventListener("beforeunload", (e) => {
     if (pendente) {
@@ -157,6 +193,8 @@ async function assumirSessao(nova: Session | null) {
   if (!modoNuvem()) return;
   const atual = ++epoca;
   clearTimeout(timer);
+  acessoConferido = 0;
+  tentarSozinho = false;
   pendente = null;
   tentativa = null;
   envio = null;
@@ -197,28 +235,44 @@ async function consultar(inicial = false) {
   const atual = epoca;
   carregando = true;
   try {
-    const { data: acesso, error: erroAcesso } = await supabase()
-      .from("cenacon_acessos")
-      .select("papel")
-      .eq("usuario_id", sessao.user.id)
-      .maybeSingle();
-    if (atual !== epoca) return;
-    if (erroAcesso) throw erroAcesso;
-    if (!acesso || !["recepcao", "equipe"].includes(acesso.papel))
-      throw new Error(
-        "Seu usuário ainda não foi liberado. Cadastre seu acesso como recepção ou equipe no Supabase.",
-      );
-    atualizar({ papel: acesso.papel as Papel });
-    const { data, error } = await supabase()
-      .from("cenacon_estado")
-      .select("revisao,dados,atualizado_em")
-      .eq("id", 1)
-      .single();
-    if (atual !== epoca || pendente || envio) return;
-    if (error) throw error;
-    const linha = data as Linha;
-    if (!Array.isArray(linha.dados?.eventos)) throw new Error("O banco retornou dados inválidos.");
-    if (inicial || linha.revisao !== revisao) {
+    if (inicial || Date.now() - acessoConferido > VALIDADE_ACESSO) {
+      const { data: acesso, error: erroAcesso } = await supabase()
+        .from("cenacon_acessos")
+        .select("papel")
+        .eq("usuario_id", sessao.user.id)
+        .maybeSingle();
+      if (atual !== epoca) return;
+      if (erroAcesso) throw erroAcesso;
+      if (!acesso || !["recepcao", "equipe"].includes(acesso.papel))
+        throw new Error(
+          "Seu usuário ainda não foi liberado. Cadastre seu acesso como recepção ou equipe no Supabase.",
+        );
+      acessoConferido = Date.now();
+      if (estado.papel !== acesso.papel) atualizar({ papel: acesso.papel as Papel });
+    }
+    // Consulta só o número da revisão; o salão inteiro é baixado apenas quando algo mudou.
+    let mudou = inicial;
+    if (!inicial) {
+      const { data, error } = await supabase()
+        .from("cenacon_estado")
+        .select("revisao")
+        .eq("id", 1)
+        .single();
+      if (atual !== epoca || pendente || envio) return;
+      if (error) throw error;
+      mudou = (data as Pick<Linha, "revisao">).revisao !== revisao;
+    }
+    if (mudou) {
+      const { data, error } = await supabase()
+        .from("cenacon_estado")
+        .select("revisao,dados,atualizado_em")
+        .eq("id", 1)
+        .single();
+      if (atual !== epoca || pendente || envio) return;
+      if (error) throw error;
+      const linha = data as Linha;
+      if (!Array.isArray(linha.dados?.eventos))
+        throw new Error("O banco retornou dados inválidos.");
       if (JSON.stringify(imagens) !== JSON.stringify(linha.dados.imagens ?? {}))
         adaptador.limparImagens();
       imagens = linha.dados.imagens ?? {};
@@ -227,7 +281,10 @@ async function consultar(inicial = false) {
     }
     atualizar({ status: "pronto", mensagem: "", atualizado: new Date().toISOString() });
   } catch (e) {
-    if (atual === epoca) falhar(e);
+    if (atual !== epoca) return;
+    // Com o salão já na tela, uma queda não apaga nada: só avisa e tenta de novo.
+    if (!inicial && revisao >= 0 && passageiro(e)) atualizar({ status: "reconectando" });
+    else falhar(e);
   } finally {
     if (atual === epoca) carregando = false;
   }
@@ -270,16 +327,26 @@ export async function usarLocal() {
   adaptador.local();
 }
 
+let rascunho: ReturnType<typeof setTimeout> | undefined;
+function guardarRascunho() {
+  clearTimeout(rascunho);
+  rascunho = undefined;
+  if (!pendente) return;
+  try {
+    sessionStorage.setItem(chaveRascunho(), JSON.stringify({ eventos: pendente }));
+  } catch {
+    /* Mantém o rascunho em memória. */
+  }
+}
+
 export function enviarAlteracao(eventos: DadosEvento[]) {
   if (!modoNuvem()) return;
   exigirEdicao();
   pendente = eventos;
-  try {
-    sessionStorage.setItem(chaveRascunho(), JSON.stringify({ eventos }));
-  } catch {
-    /* Mantém o rascunho em memória. */
-  }
-  atualizar({ pendente: true, status: "salvando", mensagem: "" });
+  // Durante um arrasto chegam dezenas de alterações por segundo; o rascunho é gravado em grupo.
+  rascunho ??= setTimeout(guardarRascunho, 250);
+  if (!estado.pendente || estado.status !== "salvando")
+    atualizar({ pendente: true, status: "salvando", mensagem: "" });
   clearTimeout(timer);
   timer = setTimeout(() => {
     void aguardarSincronizacao().catch(() => {});
@@ -332,7 +399,7 @@ export async function aguardarSincronizacao(): Promise<void> {
   clearTimeout(timer);
   if (envio) return envio;
   if (!pendente) return;
-  if (estado.status === "erro") throw new Error(estado.mensagem);
+  if (["erro", "reconectando"].includes(estado.status)) throw new Error(estado.mensagem);
   const atual = epoca;
   envio = (async () => {
     try {
@@ -362,7 +429,17 @@ export async function aguardarSincronizacao(): Promise<void> {
         atualizado: new Date().toISOString(),
       });
     } catch (e) {
-      if (atual === epoca) falhar(e);
+      if (atual === epoca) {
+        if (passageiro(e)) {
+          atualizar({
+            status: "reconectando",
+            mensagem:
+              "Sem internet: a alteração está guardada neste aparelho e será enviada quando a conexão voltar.",
+          });
+          throw new Error(estado.mensagem);
+        }
+        falhar(e);
+      }
       throw e;
     } finally {
       if (atual === epoca) envio = null;
@@ -380,8 +457,10 @@ export async function tentarNovamente() {
     atualizar({ status: "salvando", mensagem: "" });
     await aguardarSincronizacao();
   } else if (pendente) {
-    throw new Error('Baixe a cópia pendente e recarregue a nuvem para revisar as alterações da sessão anterior.');
-  } else await consultar();
+    throw new Error(
+      "Baixe a cópia pendente e recarregue a nuvem para revisar as alterações da sessão anterior.",
+    );
+  } else await consultar(revisao < 0);
 }
 export async function recarregarNuvem() {
   if (envio) throw new Error("Aguarde o envio terminar.");
