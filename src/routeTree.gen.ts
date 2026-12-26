@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as CadeirasRouteImport } from './routes/cadeiras'
 import { Route as ConfiguracoesRouteImport } from './routes/configuracoes'
 import { Route as ConsultaRouteImport } from './routes/consulta'
 import { Route as EventosRouteImport } from './routes/eventos'
@@ -24,6 +25,11 @@ import { Route as TvRouteImport } from './routes/tv'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CadeirasRoute = CadeirasRouteImport.update({
+  id: '/cadeiras',
+  path: '/cadeiras',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConfiguracoesRoute = ConfiguracoesRouteImport.update({
@@ -79,6 +85,7 @@ const TvRoute = TvRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/cadeiras': typeof CadeirasRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
   '/eventos': typeof EventosRoute
@@ -92,6 +99,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/cadeiras': typeof CadeirasRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
   '/eventos': typeof EventosRoute
@@ -106,6 +114,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/cadeiras': typeof CadeirasRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/consulta': typeof ConsultaRoute
   '/eventos': typeof EventosRoute
@@ -121,6 +130,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/cadeiras'
     | '/configuracoes'
     | '/consulta'
     | '/eventos'
@@ -134,6 +144,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/cadeiras'
     | '/configuracoes'
     | '/consulta'
     | '/eventos'
@@ -147,6 +158,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/cadeiras'
     | '/configuracoes'
     | '/consulta'
     | '/eventos'
@@ -161,6 +173,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  CadeirasRoute: typeof CadeirasRoute
   ConfiguracoesRoute: typeof ConfiguracoesRoute
   ConsultaRoute: typeof ConsultaRoute
   EventosRoute: typeof EventosRoute
@@ -180,6 +193,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cadeiras': {
+      id: '/cadeiras'
+      path: '/cadeiras'
+      fullPath: '/cadeiras'
+      preLoaderRoute: typeof CadeirasRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/configuracoes': {
@@ -257,6 +277,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  CadeirasRoute: CadeirasRoute,
   ConfiguracoesRoute: ConfiguracoesRoute,
   ConsultaRoute: ConsultaRoute,
   EventosRoute: EventosRoute,
