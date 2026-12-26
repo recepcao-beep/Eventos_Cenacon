@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DadosEvento, Reserva } from "@/lib/tipos";
 import { configTicket } from "@/lib/tipos";
+import { descreverExtra } from "@/lib/pedidos";
 import { registrarImpressao } from "@/lib/store";
 import { aguardarSincronizacao } from "@/lib/nuvem";
 import { toast } from "sonner";
@@ -69,7 +70,7 @@ export function TicketTermico({ dados, reserva }: { dados: DadosEvento; reserva:
       ) : null}
       {(reserva.cadeirasExtras ?? []).map((extra, i) => (
         <div key={i}>
-          Cadeiras extras: {extra.quantidade} · Quarto {extra.apartamento} · Mesa{" "}
+          {descreverExtra(extra)} · Quarto {extra.apartamento} · Mesa{" "}
           {dados.mesas.find((m) => m.id === extra.mesaId)?.numero ?? "—"}
         </div>
       ))}
