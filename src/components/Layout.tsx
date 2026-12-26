@@ -12,7 +12,7 @@ const grupos = [
     to: "/hospedes",
     label: "Hóspedes",
     icon: Users,
-    paths: ["/hospedes", "/importar", "/relatorio"],
+    paths: ["/hospedes", "/importar", "/relatorio", "/cadeiras"],
   },
   { to: "/mapa", label: "Mapa", icon: Map, paths: ["/mapa", "/eventos"] },
   { to: "/consulta", label: "Consultas", icon: RouteIcon, paths: ["/consulta", "/rotas"] },
@@ -23,6 +23,7 @@ const secoes = {
     { to: "/hospedes", label: "Lista de hóspedes" },
     { to: "/importar", label: "Importação" },
     { to: "/relatorio", label: "Relação da equipe" },
+    { to: "/cadeiras", label: "Cadeiras e cadeirões" },
   ],
   "/mapa": [
     { to: "/mapa", label: "Mapa e reservas" },
