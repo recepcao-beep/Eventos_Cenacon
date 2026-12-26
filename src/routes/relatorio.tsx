@@ -3,6 +3,8 @@ import { Carregando, Layout, SemEvento } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { useEstado, useEventoAtivo } from "@/lib/store";
 
+import { baixarCsv } from "@/lib/csv";
+import { descreverExtra, ehCadeirao } from "@/lib/pedidos";
 import { quando } from "@/lib/tipos";
 
 export const Route = createFileRoute("/relatorio")({ component: Relatorio });
@@ -28,11 +30,12 @@ function Relatorio() {
           mesas: r.mesaIds
             .map((id) => dados.mesas.find((m) => m.id === id)?.numero ?? "—")
             .join(", "),
-          quantidade: extras.reduce((s, e) => s + e.quantidade, 0),
+          quantidade: extras.reduce((s, e) => s + (ehCadeirao(e) ? 0 : e.quantidade), 0),
+          cadeiroes: extras.reduce((s, e) => s + (ehCadeirao(e) ? e.quantidade : 0), 0),
           destino: extras
             .map(
               (e) =>
-                `${e.quantidade} na mesa ${dados.mesas.find((m) => m.id === e.mesaId)?.numero ?? "—"}`,
+                `${descreverExtra(e)} na mesa ${dados.mesas.find((m) => m.id === e.mesaId)?.numero ?? "—"}`,
             )
             .join("; "),
           observacao: r.observacao ?? "",
@@ -41,12 +44,8 @@ function Relatorio() {
     )
     .sort((a, b) => a.quarto.localeCompare(b.quarto, "pt-BR", { numeric: true }));
   const total = linhas.reduce((s, l) => s + l.quantidade, 0);
+  const totalCadeiroes = linhas.reduce((s, l) => s + l.cadeiroes, 0);
   function exportar() {
-    const celula = (v: string | number) => {
-      const texto = String(v);
-      const seguro = /^[\s]*[=+\-@]/.test(texto) ? "'" + texto : texto;
-      return '"' + seguro.replaceAll('"', '""') + '"';
-    };
     const tabela = [
       [
         "Quarto",
@@ -54,6 +53,7 @@ function Relatorio() {
         "Responsável",
         "Mesas",
         "Cadeiras extras",
+        "Cadeirões",
         "Destino das extras",
         "Observações da reserva",
       ],
@@ -63,19 +63,12 @@ function Relatorio() {
         l.responsavel,
         l.mesas,
         l.quantidade,
+        l.cadeiroes,
         l.destino,
         l.observacao,
       ]),
     ];
-    const blob = new Blob(["\ufeff" + tabela.map((l) => l.map(celula).join(";")).join("\r\n")], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "relacao-reservas.csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    baixarCsv("relacao-reservas.csv", tabela);
   }
   return (
     <Layout>
@@ -96,7 +89,9 @@ function Relatorio() {
         </h2>
         <p>
           {dados.reservas.length} reserva(s) · {linhas.length} quarto(s) ·{" "}
-          <strong>{total} cadeira(s) extra(s)</strong>
+          <strong>
+            {total} cadeira(s) extra(s) · {totalCadeiroes} cadeirão(ões)
+          </strong>
         </p>
         <p className="text-sm text-muted-foreground">
           Observações são da reserva e aparecem nos quartos vinculados. Cada cadeira extra é contada
@@ -130,10 +125,7 @@ function Relatorio() {
                     </td>
                     <td className="border p-3 align-top">{l.responsavel}</td>
                     <td className="border p-3 align-top">{l.mesas}</td>
-                    <td className="border p-3 align-top">
-                      <strong>{l.quantidade}</strong>
-                      {l.destino ? <p>{l.destino}</p> : null}
-                    </td>
+                    <td className="border p-3 align-top">{l.destino || "—"}</td>
                     <td className="max-w-md whitespace-pre-wrap break-words border p-3 align-top">
                       {l.observacao || "—"}
                     </td>

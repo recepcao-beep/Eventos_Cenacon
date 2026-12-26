@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Layout } from "@/components/Layout";
 import { Input } from "@/components/ui/input";
+import { descreverExtra } from "@/lib/pedidos";
 import { quando } from "@/lib/tipos";
 import { normalizar } from "@/lib/utils";
 import { selecionarEvento, useEstado, useEventoAtivo } from "@/lib/store";
@@ -101,7 +102,7 @@ function Consulta() {
                 ) : null}
                 {(r.cadeirasExtras ?? []).map((e, i) => (
                   <p key={i} className="text-sm">
-                    Quarto {e.apartamento}: {e.quantidade} cadeira(s) extra(s) na mesa{" "}
+                    Quarto {e.apartamento}: {descreverExtra(e)} na mesa{" "}
                     {dados.mesas.find((m) => m.id === e.mesaId)?.numero ?? "—"}.
                   </p>
                 ))}

@@ -18,7 +18,6 @@ import {
   atualizarElemento,
   moverGrupo,
   removerElementos,
-  atualizarDetalhesReserva,
   atualizarMesa,
   cancelarReserva,
   criarReserva,
@@ -48,6 +47,8 @@ import { configSalao, preajusteTema, pessoasDoApto } from "@/lib/tipos";
 
 import { publicarMesasEmReserva } from "@/lib/emReserva";
 import { DetalhesReserva } from "@/components/DetalhesReserva";
+import { EditarReserva } from "@/components/EditarReserva";
+import { descreverExtra } from "@/lib/pedidos";
 import { normalizar } from "@/lib/utils";
 import { Printer, X } from "lucide-react";
 import { toast } from "sonner";
@@ -732,21 +733,12 @@ function Mapa() {
                         ) : null}
                         {(r.cadeirasExtras ?? []).map((e, i) => (
                           <p key={i} className="text-xs">
-                            +{e.quantidade} cadeira(s) · Quarto {e.apartamento} · Mesa{" "}
+                            +{descreverExtra(e)} · Quarto {e.apartamento} · Mesa{" "}
                             {dados.mesas.find((m) => m.id === e.mesaId)?.numero}
                           </p>
                         ))}
                         <div className="mt-2 flex flex-wrap gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setEdicaoReserva({
-                                ...r,
-                                cadeirasExtras: [...(r.cadeirasExtras ?? [])],
-                              })
-                            }
-                          >
+                          <Button size="sm" variant="outline" onClick={() => setEdicaoReserva(r)}>
                             Editar detalhes
                           </Button>
                           <Button size="sm" variant="outline" onClick={() => setTicket(r)}>
@@ -1367,49 +1359,12 @@ function Mapa() {
       ) : null}
 
       {edicaoReserva ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Editar reserva"
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
-        >
-          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl border bg-popover p-5">
-            <h2 className="titulo-secao">Detalhes da reserva {edicaoReserva.codigo}</h2>
-            <DetalhesReserva
-              dados={dados}
-              apartamentos={edicaoReserva.apartamentos}
-              mesaIds={edicaoReserva.mesaIds}
-              observacao={edicaoReserva.observacao ?? ""}
-              extras={edicaoReserva.cadeirasExtras ?? []}
-              onObservacao={(observacao) => setEdicaoReserva({ ...edicaoReserva, observacao })}
-              onExtras={(cadeirasExtras) => setEdicaoReserva({ ...edicaoReserva, cadeirasExtras })}
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setEdicaoReserva(null)}>
-                Voltar
-              </Button>
-              <Button
-                onClick={async () => {
-                  try {
-                    atualizarDetalhesReserva(
-                      eventoId,
-                      edicaoReserva.id,
-                      edicaoReserva.observacao ?? "",
-                      edicaoReserva.cadeirasExtras ?? [],
-                    );
-                    await aguardarSincronizacao();
-                    setEdicaoReserva(null);
-                    toast.success("Detalhes salvos");
-                  } catch {
-                    toast.error("Os detalhes ainda não foram confirmados na nuvem.");
-                  }
-                }}
-              >
-                Salvar detalhes
-              </Button>
-            </div>
-          </div>
-        </div>
+        <EditarReserva
+          key={edicaoReserva.id}
+          dados={dados}
+          reserva={edicaoReserva}
+          onFechar={() => setEdicaoReserva(null)}
+        />
       ) : null}
 
       {ticket ? (
