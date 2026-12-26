@@ -74,6 +74,8 @@ export interface CadeiraExtra {
   apartamento: string;
   mesaId: string;
   quantidade: number;
+  /** Ausente nas reservas antigas, quando só existia cadeira comum. */
+  tipo?: "cadeira" | "cadeirao" | undefined;
 }
 
 export interface Reserva {
